@@ -32,8 +32,8 @@
 //! side of a boat cast nothing. In the ring every face is made two-sided while it is drawn
 //! (`model_face`): the sun sees the sides the camera does not.
 //!
-//! Setting `shadows` (F11), `NSTRIKE_SHADOWS=0/1`; `NSTRIKE_GBUFFER=shadows` shows the shadow
-//! alone; tuning `NSTRIKE_SHADOW_STRENGTH`. Setting `shadow_quality` (F11,
+//! Setting `shadows` (F10, Effects page), `NSTRIKE_SHADOWS=0/1`; `NSTRIKE_GBUFFER=shadows` shows the shadow
+//! alone; tuning `NSTRIKE_SHADOW_STRENGTH`. Setting `shadow_quality` (F10 Effects page,
 //! `NSTRIKE_SHADOW_QUALITY=low|mid|high|ultra`, `Look`): the map's size, the lookup's
 //! softness, where it is looked up, and (low) no ring: the objects' own primitives on screen
 //! cast instead.
@@ -61,7 +61,7 @@ fn quality() -> ShadowQuality {
     ShadowQuality::ALL[QUALITY.load(Relaxed) as usize % ShadowQuality::ALL.len()]
 }
 
-/// The F11 menu: saved, used from the next picture on.
+/// The menu's Effects page: saved, used from the next picture on.
 pub fn set_quality(q: ShadowQuality) {
     crate::settings::update(|s| s.shadow_quality = q);
     QUALITY.store(q as u8, Relaxed);
@@ -98,7 +98,7 @@ fn size() -> i32 {
     look().size
 }
 
-/// The F11 menu: saved, used from the next picture on.
+/// The menu's Effects page: saved, used from the next picture on.
 pub fn set_enabled(on: bool) {
     crate::settings::update(|s| s.shadows = on);
     ENABLED.store(on, Relaxed);

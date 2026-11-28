@@ -123,7 +123,7 @@ Left out: FCop's dialogs (`dialog/`), gamepads, cheats, recording, display setti
   variables where larger (forward 0x51e43c, reverse 0x51e454, turn 0x51e46c / 0x51e434, jink
   0x51e45c / 0x51e464; +2 full scale 255): the chopper's motion 0x41da50 scales by them.
   Outside flying (newest context but the global one not the mission's) fixed menu keys:
-  D-pad / left stick arrows, A Enter, B / Start Esc, X Tab. Our menu's F12 page binds
+  D-pad / left stick arrows, A Enter, B / Start Esc, X Tab. Our menu's Gamepad page binds
   (`menu.rs` Row::Bind: Enter / A waits for a pad control, which is added or removed and taken
   from other actions, Delete / X unbinds, "Default bindings"); while our menu is open the pad
   holds no game key and its presses come as `window::Input::Pad` (arrows, A, B / Start).
@@ -359,8 +359,10 @@ Left out: FCop's dialogs (`dialog/`), gamepads, cheats, recording, display setti
   Written 4 times as fast (`SPEED`, not a setting): in that thread (hooked, thread-local
   flag) `clock_` (0x4a5c7e, hooked) runs 4 times as fast and `Sleep` is 4 times shorter
   (kernel32 `sleep`). Mission 1's text: 8.4 s originally, 3.4 s at 3x.
-- `src/platform/menu.rs` (new): our menu, F10 settings page, F11 effects page (VK 0x79 /
-  0x7a, not passed to the game; the other key turns the page). Drawn into
+- `src/platform/menu.rs` (new): our menu on F10 alone (VK 0x79, not passed to the game),
+  pages behind tabs as recomp_kit's `options.rs` (2026-11-28): Display, Effects, Gamepad;
+  Tab / PgUp / PgDn / LB / RB or a click on a tab turn the page, a long page scrolls in small
+  text, it opens at the page shown last. Drawn into
   the window's overlay (640x480 ARGB, over the picture's 4:3 middle; font `font.rs` from
   future_rust_cop). `window.rs` owns the `Menu` while open: `App::push` hands it all input
   (mouse moves converted to overlay pixels), the game gets only keys/buttons going up, focus
@@ -400,7 +402,7 @@ Left out: FCop's dialogs (`dialog/`), gamepads, cheats, recording, display setti
   (`COPIES`, View_GetWindow_/View_FreeWindow_ hooked; before, the 3D picture was stretched
   4:3 from the first Esc on, 2026-11-10).
   The HUD places nothing from 3D positions; 3D sprites size by the x scale. Wide only while the HUD is drawn (else
-  4:3). Setting `widescreen` (F10), `NSTRIKE_WIDE=<aspect>` forces one (0 off).
+  4:3). Setting `widescreen` (F10 Display page), `NSTRIKE_WIDE=<aspect>` forces one (0 off).
   `window::window_size` from other threads reads the size of the window's last drawing (it
   was 1280x960 there: the Glide target was always 960 high).
 - `src/platform/ao.rs` (new, as future_rust_cop's): depth for the modern effects and SSAO.
@@ -412,7 +414,7 @@ Left out: FCop's dialogs (`dialog/`), gamepads, cheats, recording, display setti
   a draw offset `[0x4ede5c]`, `[0x4ede60]` (1/8 pixels) to the projected points: the lookup
   takes it off (cockpit HUD modes: the 3D window's corner, (10, 10) at 800x600; without it
   no vertex was found and the cockpit had no AO). Camera from the terrain projection's view (800x600:
-  3000 pixels per unit, narrow and far). F11 menu, `NSTRIKE_SSAO`, `NSTRIKE_GBUFFER=depth|ao`.
+  3000 pixels per unit, narrow and far). Effects page, `NSTRIKE_SSAO`, `NSTRIKE_GBUFFER=depth|ao`.
 - `src/platform/lights.rs` (new, as future_rust_cop's): dynamic lights. The game's effects are
   pyros (sequences from PYROS.PAK, global), all drawn by 0x430970 (hooked: sequence at pyro
   +0x38); `wide::alloc_poly` notes per primitive who made it (pyro sequence, else
@@ -426,7 +428,7 @@ Left out: FCop's dialogs (`dialog/`), gamepads, cheats, recording, display setti
   1.6 L above 1 softly limited to at most 2, a light's size factor at most 0.75, merged
   colours at most 1.5: explosions were glaring, 2026-11-12).
   The depth is made when AO or lights want it (`ao::depth_wanted`). Setting `dynamic_lights`
-  (F11, `NSTRIKE_LIGHTS`), `NSTRIKE_GBUFFER=lights`, `NSTRIKE_LIGHT_STRENGTH`/`_REACH`,
+  (Effects page, `NSTRIKE_LIGHTS`), `NSTRIKE_GBUFFER=lights`, `NSTRIKE_LIGHT_STRENGTH`/`_REACH`,
   `NSTRIKE_LIGHT_PYROS` (hex list), `NSTRIKE_LIGHT_LOG=1` (glows by sequence). Fire keys in
   the test script: Space, Q, E after flying forward (`46000:Up*3000 49500:Space*3000`).
 - `src/platform/shadows.rs` (new): sun shadows from a shadow map of the game's own triangles.
@@ -461,7 +463,7 @@ Left out: FCop's dialogs (`dialog/`), gamepads, cheats, recording, display setti
   fixed in ~18 functions) fits ~66 tiles at any heading, 16:9 already needs 65: streaks, then
   crashes; a memory of drawn triangles in the world (camera matrix `[0x503f6a]` 3x3 i16 4096,
   position `[0x503f54]`) lost moving things. Mission 1: shadows ~30% of the frame rate
-  (ring ~15%). Setting `shadows` (F11, `NSTRIKE_SHADOWS`); `shadow_quality` (F11,
+  (ring ~15%). Setting `shadows` (Effects page, `NSTRIKE_SHADOWS`); `shadow_quality` (Effects page,
   `NSTRIKE_SHADOW_QUALITY=low|mid|high|ultra`, `shadows::look`): map 1024/2048/4096/4096,
   PCF 3x3/5x5/5x5/5x5 taps 1/1.5/1.5/1 texels apart; low looks the shadow up in the AO's
   half-resolution pass, blurred with it (~18 px: the map's size hardly mattered), the others
@@ -473,18 +475,18 @@ Left out: FCop's dialogs (`dialog/`), gamepads, cheats, recording, display setti
   resolution (soft threshold 0.72, 0.5 where the depth attachment's mask G says additive), 6
   RGBA16F levels down (13 taps) and up (tent, ONE/ONE), added at strength 0.35. Needs the
   depth attachment for the mask (`ao::depth_wanted`); only pixels with depth or mask glow
-  (menus, loading pictures and the cockpit panel stay over frames: the glow piled up, white). Setting `bloom` (F11, `NSTRIKE_BLOOM`),
+  (menus, loading pictures and the cockpit panel stay over frames: the glow piled up, white). Setting `bloom` (Effects page, `NSTRIKE_BLOOM`),
   `NSTRIKE_GBUFFER=bloom` (debug view 5: the AO and lights passes draw as usual under it),
   tuning `NSTRIKE_BLOOM_STRENGTH`, `NSTRIKE_BLOOM_THRESHOLD`.
 - `src/platform/heat.rs` (new, future_rust_cop's): heat shimmer after the lights, before the
   bloom. Sources from `glide`'s `add` where the lights' are (`lights::gives_light`, also with
   the lights off), size capped at `MAX_SIZE` 1200 units; the picture copied and read a few
   pixels off near them (waves rising), not where the pixel's geometry is in front of the
-  source. Setting `heat_shimmer` (F11, `NSTRIKE_HEAT`), `NSTRIKE_HEAT_AMPLITUDE`.
+  source. Setting `heat_shimmer` (Effects page, `NSTRIKE_HEAT`), `NSTRIKE_HEAT_AMPLITUDE`.
 - Lit smoke (`lights.rs`): smoke pyros (`SMOKE_PYROS` 0x18/0x19, additive) are tinted per
   primitive in `glide`'s `add` (`lights::smoke_tint`, vertex attribute 7 `tint`, VERTEX 24
   words) by the last picture's merged lights (`Glide::smoke_lights`, set in `post_3d`).
-  Setting `lit_smoke` (F11, `NSTRIKE_LIT_SMOKE`), only with the lights on;
+  Setting `lit_smoke` (Effects page, `NSTRIKE_LIT_SMOKE`), only with the lights on;
   `NSTRIKE_SMOKE_STRENGTH` (3.0).
 - `src/platform/particles.rs` (new, 2026-11-12): sparks and debris at the game's explosions.
   Every pyro is made by 0x42ff50 (hooked; block at eax: +0 sequence, +4 flags, +8/+0xc/+0x10
@@ -501,14 +503,19 @@ Left out: FCop's dialogs (`dialog/`), gamepads, cheats, recording, display setti
   picture's own in pictures) and place `[0x503f54]`, focal and centre from the terrain's
   projection (`ao::view`). The terrain projection's float matrix is it / 8192 (`[0x4f3a9c]`,
   terrain points in half units): taken first, the particles were half as deep and in front of
-  everything. Setting `particles` (F11, `NSTRIKE_PARTICLES`), `NSTRIKE_PARTICLE_LOG=1`.
+  everything. Setting `particles` (Effects page, `NSTRIKE_PARTICLES`), `NSTRIKE_PARTICLE_LOG=1`.
+- `src/platform/stats.rs` (new, 2026-11-28, recomp_kit's): the frame rate display: fps, mean,
+  longest and 99% frame time, a frame time graph (4 s, 0-20 ms), drawn by `gl::paint` in the
+  window's top left corner after the screenshot (`Look::stats`); pictures counted in
+  `window::show_texture` and 2D frames. Setting `show_fps` (Display page, F12 `menu::KEY_FPS`,
+  not passed to the game; `NSTRIKE_STATS`; on with `NSTRIKE_SAMPLE=1`, whose log names it).
 - `src/platform/zbuffer.rs` (new): a depth buffer for the 3D picture (the game's ordering
   table sorts with mistakes: triangles behind others came out in front). A DEPTH_COMPONENT32F
   renderbuffer in `Gdepth` beside the depth attachment (same samples, attached and cleared
   with it). The vertex shader writes 1 - 100 / z; `glide`'s `add` gives corners without depth
   the mean of the others (`zbuffer::fill`, at least half known) and splits batches by
   `batch_z`; `flush` tests LEQUAL, writes for gmode 1 only, the others drawn nearer by `BIAS`
-  (0.4%). Without depth (HUD, menus, sprites): the game's order. Setting `depth_buffer` (F11,
+  (0.4%). Without depth (HUD, menus, sprites): the game's order. Setting `depth_buffer` (Effects page,
   `NSTRIKE_ZBUFFER`).
 - `src/main.rs`: `nstrike [NUKEPC.EXE]`; compiles (cached in `compiled.bin` beside the EXE)
   and runs it; imports without implementation stop with "import X is not implemented yet".

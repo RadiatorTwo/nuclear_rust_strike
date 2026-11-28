@@ -14,6 +14,7 @@ pub mod heat;
 pub mod particles;
 pub mod zbuffer;
 pub mod shadows;
+pub mod stats;
 pub mod ddraw;
 pub mod dinput;
 pub mod gamepad;

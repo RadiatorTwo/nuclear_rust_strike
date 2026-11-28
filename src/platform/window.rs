@@ -435,6 +435,7 @@ static LOOK: Mutex<Option<super::gl::Look>> = Mutex::new(None);
 /// the window's thread takes it as the picture shown at its next pump. Before the window has
 /// drawn once: shown at its next pump, after the rendering (a fence).
 pub fn show_texture(tex: glow::Texture, w: u32, h: u32, gamma: f32) {
+    super::stats::picture();
     if !on_main() {
         let look = *LOOK.lock().unwrap();
         let shown = look.and_then(|mut l| {
@@ -754,6 +755,7 @@ impl App {
     fn frame(&mut self, px: &[u32], w: u32, h: u32) {
         match &mut self.gl {
             Some(gl) => {
+                super::stats::picture();
                 gl.frame(px, w, h);
                 self.draw();
             }
@@ -794,12 +796,24 @@ impl App {
     /// it). Keys and buttons going up, the focus and the close button still reach the game:
     /// nothing stays held.
     fn push(&mut self, i: Input) {
-        use super::menu::{Action, Menu, KEY, KEY_FX, KEY_PAD};
+        use super::menu::{Action, Menu, KEY, KEY_FPS};
         let full = self.window.as_ref().is_some_and(|w| w.fullscreen().is_some());
+        // the frame rate display on or off, menu open or not (the game does not see the key)
+        if let Input::Key { vk: KEY_FPS, down, repeat, .. } = i {
+            if down && !repeat {
+                super::stats::toggle();
+                if self.menu.is_some() {
+                    self.show_menu();
+                } else {
+                    self.draw();
+                }
+            }
+            return;
+        }
         let Some(menu) = &mut self.menu else {
-            if let Input::Key { vk: key @ (KEY | KEY_FX | KEY_PAD), down: true, repeat: false, .. } = i {
+            if let Input::Key { vk: KEY, down: true, repeat: false, .. } = i {
                 let display = self.window.as_ref().and_then(|w| w.current_monitor()).map_or((1280, 960), |m| (m.size().width, m.size().height));
-                self.menu = Some(Menu::open(key, display, full));
+                self.menu = Some(Menu::open(display, full));
                 self.show_menu();
                 self.catch_cursor();
             } else {

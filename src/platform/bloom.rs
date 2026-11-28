@@ -14,7 +14,7 @@
 //!
 //! No HDR target: the picture is 8 bits, so the threshold is below white.
 //!
-//! Setting `bloom` (F11), `NSTRIKE_BLOOM=0/1`; `NSTRIKE_GBUFFER=bloom` shows the glow alone;
+//! Setting `bloom` (F10, Effects page), `NSTRIKE_BLOOM=0/1`; `NSTRIKE_GBUFFER=bloom` shows the glow alone;
 //! tuning `NSTRIKE_BLOOM_STRENGTH`, `NSTRIKE_BLOOM_THRESHOLD`.
 
 use super::ao;
@@ -33,7 +33,7 @@ pub fn enabled() -> bool {
     ENABLED.load(Relaxed)
 }
 
-/// The F11 menu: saved, used from the next picture on.
+/// The menu's Effects page: saved, used from the next picture on.
 pub fn set_enabled(on: bool) {
     crate::settings::update(|s| s.bloom = on);
     ENABLED.store(on, Relaxed);

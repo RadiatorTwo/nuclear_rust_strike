@@ -16,7 +16,7 @@
 //! short additive streaks along their path, debris as small dark turning squares. The depth
 //! buffer hides them behind things, the bloom takes the sparks.
 //!
-//! Setting `particles` (F11, `NSTRIKE_PARTICLES`); `NSTRIKE_PARTICLE_LOG=1` logs the pyros made
+//! Setting `particles` (F10 Effects page, `NSTRIKE_PARTICLES`); `NSTRIKE_PARTICLE_LOG=1` logs the pyros made
 //! (sequence, size, flags).
 
 use super::mem;
@@ -46,7 +46,7 @@ pub fn enabled() -> bool {
     ENABLED.load(Relaxed)
 }
 
-/// The F11 menu: saved, used from the next picture on.
+/// The menu's Effects page: saved, used from the next picture on.
 pub fn set_enabled(on: bool) {
     crate::settings::update(|s| s.particles = on);
     ENABLED.store(on, Relaxed);

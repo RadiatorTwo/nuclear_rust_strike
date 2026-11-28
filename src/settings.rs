@@ -88,11 +88,13 @@ pub struct Settings {
     pub lit_smoke: bool,
     /// sparks and debris fly from explosions (`platform::particles`)
     pub particles: bool,
+    /// frames a second and a frame time graph in the window's top left corner (`platform::stats`)
+    pub show_fps: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { window: None, fullscreen: false, frame_rate: FrameRate::Display, vsync: true, msaa: 4, texture_filter: 16, widescreen: true, ambient_occlusion: true, dynamic_lights: true, shadows: true, shadow_quality: ShadowQuality::Mid, bloom: true, heat_shimmer: true, depth_buffer: true, lit_smoke: true, particles: true }
+        Settings { window: None, fullscreen: false, frame_rate: FrameRate::Display, vsync: true, msaa: 4, texture_filter: 16, widescreen: true, ambient_occlusion: true, dynamic_lights: true, shadows: true, shadow_quality: ShadowQuality::Mid, bloom: true, heat_shimmer: true, depth_buffer: true, lit_smoke: true, particles: true, show_fps: false }
     }
 }
 
@@ -162,6 +164,9 @@ pub fn get() -> Settings {
     }
     if let Some(v) = env("NSTRIKE_PARTICLES") {
         s.particles = v == "1";
+    }
+    if let Some(v) = env("NSTRIKE_STATS") {
+        s.show_fps = v == "1";
     }
     if let Some(v) = env("NSTRIKE_HEAT") {
         s.heat_shimmer = v == "1";
@@ -237,6 +242,7 @@ pub fn parse(text: &str, mut warn: impl FnMut(String)) -> Settings {
             "depth_buffer" => v.parse().ok().map(|b| s.depth_buffer = b),
             "lit_smoke" => v.parse().ok().map(|b| s.lit_smoke = b),
             "particles" => v.parse().ok().map(|b| s.particles = b),
+            "show_fps" => v.parse().ok().map(|b| s.show_fps = b),
             _ => {
                 warn(format!("line {}: unknown setting `{key}`", n + 1));
                 continue;
@@ -320,7 +326,10 @@ pub fn render(s: &Settings) -> String {
          lit_smoke = {}\n\
          \n\
          # Particles: sparks and debris fly from explosions: true or false.\n\
-         particles = {}\n",
+         particles = {}\n\
+         \n\
+         # Frames a second and a frame time graph in the top left corner (F12 too): true or false.\n\
+         show_fps = {}\n",
         s.fullscreen,
         s.vsync,
         list(MSAA_CHOICES),
@@ -336,6 +345,7 @@ pub fn render(s: &Settings) -> String {
         s.heat_shimmer,
         s.depth_buffer,
         s.lit_smoke,
-        s.particles
+        s.particles,
+        s.show_fps
     )
 }

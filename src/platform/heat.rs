@@ -11,7 +11,7 @@
 //! pixel's own geometry is in front of the source (foreground stays sharp), and not from a
 //! place much nearer than the pixel. Pixels without an offset are left alone (MSAA kept).
 //!
-//! Setting `heat_shimmer` (F11), `NSTRIKE_HEAT=0/1`; tuning `NSTRIKE_HEAT_AMPLITUDE` (the
+//! Setting `heat_shimmer` (F10, Effects page), `NSTRIKE_HEAT=0/1`; tuning `NSTRIKE_HEAT_AMPLITUDE` (the
 //! largest offset as a share of the height).
 
 use super::ao;
@@ -30,7 +30,7 @@ pub fn enabled() -> bool {
     ENABLED.load(Relaxed)
 }
 
-/// The F11 menu: saved, used from the next picture on.
+/// The menu's Effects page: saved, used from the next picture on.
 pub fn set_enabled(on: bool) {
     crate::settings::update(|s| s.heat_shimmer = on);
     ENABLED.store(on, Relaxed);

@@ -39,11 +39,13 @@ What is new compared to the original:
 - The text before and after a mission written four times as fast
 - Runs on modern Windows: no 3Dfx card, DirectX 5 or Win95 driver needed
 
-Our own menu, over the game:
-- **F10** settings: window, fullscreen, frame rate, vsync, anti-aliasing, texture filter,
-  widescreen
-- **F11** effects: each one on or off, shadow quality
-- **F12** gamepad bindings (Enter / A: press a pad control to bind it, Delete / X unbinds)
+Our own menu over the game, **F10**, with tabs (Tab, PgUp / PgDn or LB / RB turn them):
+- **Display**: window, fullscreen, frame rate, vsync, anti-aliasing, texture filter,
+  widescreen, frame rate display
+- **Effects**: each one on or off, shadow quality
+- **Gamepad**: bindings (Enter / A: press a pad control to bind it, Delete / X unbinds)
+
+**F12** shows or hides the frame rate display (frames a second and a frame time graph).
 
 The settings are saved in `game_files/nstrike.toml`, the gamepad's bindings in
 `game_files/gamepad.toml`. The game's own settings (keyboard, sound, difficulty) and saves

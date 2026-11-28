@@ -8,7 +8,7 @@
 //! only one kind (`glide`'s `batch_z`). The buffer (32-bit float, 1 - near / z) sits beside the
 //! depth attachment, with its samples, and is cleared with it every frame.
 //!
-//! Setting `depth_buffer` (F11), `NSTRIKE_ZBUFFER=0/1`.
+//! Setting `depth_buffer` (F10, Effects page), `NSTRIKE_ZBUFFER=0/1`.
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
@@ -26,7 +26,7 @@ pub fn enabled() -> bool {
     ENABLED.load(Relaxed)
 }
 
-/// The F11 menu: saved, used from the next picture on.
+/// The menu's Effects page: saved, used from the next picture on.
 pub fn set_enabled(on: bool) {
     crate::settings::update(|s| s.depth_buffer = on);
     ENABLED.store(on, Relaxed);

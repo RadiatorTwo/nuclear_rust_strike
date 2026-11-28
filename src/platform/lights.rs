@@ -20,7 +20,7 @@
 //! nearly nothing from the factor alone), not where the mask says something glowing or
 //! transparent was drawn.
 //!
-//! Setting `dynamic_lights` (F11), `NSTRIKE_LIGHTS=0/1`; `NSTRIKE_GBUFFER=lights` shows the
+//! Setting `dynamic_lights` (F10, Effects page), `NSTRIKE_LIGHTS=0/1`; `NSTRIKE_GBUFFER=lights` shows the
 //! light alone; tuning `NSTRIKE_LIGHT_STRENGTH`, `NSTRIKE_LIGHT_REACH`; `NSTRIKE_LIGHT_PYROS`
 //! (hex list) replaces `LIGHT_PYROS`, `NSTRIKE_LIGHT_LOG=1` logs the glows by sequence.
 //!
@@ -28,7 +28,7 @@
 //! `SMOKE_PYROS`) is additive, so lit means tinted. Each smoke primitive is coloured by
 //! 1 + `SMOKE_STRENGTH` times the light reaching its centre (`smoke_tint`): from the merged
 //! lights of the last picture (a picture late), by distance, and half as much from lights
-//! behind it a little aside (light shining through). Setting `lit_smoke` (F11,
+//! behind it a little aside (light shining through). Setting `lit_smoke` (F10 Effects page,
 //! `NSTRIKE_LIT_SMOKE`), only with the lights on; tuning `NSTRIKE_SMOKE_STRENGTH`.
 
 use super::ao;
@@ -49,7 +49,7 @@ pub fn smoke_enabled() -> bool {
     SMOKE.load(Relaxed) && enabled()
 }
 
-/// The F11 menu: saved, used from the next picture on.
+/// The menu's Effects page: saved, used from the next picture on.
 pub fn set_smoke(on: bool) {
     crate::settings::update(|s| s.lit_smoke = on);
     SMOKE.store(on, Relaxed);
@@ -59,7 +59,7 @@ pub fn enabled() -> bool {
     ENABLED.load(Relaxed)
 }
 
-/// The F11 menu: saved, used from the next picture on.
+/// The menu's Effects page: saved, used from the next picture on.
 pub fn set_enabled(on: bool) {
     crate::settings::update(|s| s.dynamic_lights = on);
     ENABLED.store(on, Relaxed);

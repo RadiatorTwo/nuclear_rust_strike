@@ -11,6 +11,6 @@ is the version this port knows:
 
 Afterwards the image is not needed any more.
 
-The port's own settings are in nstrike.toml (also in the game: F10 and
-F11), the gamepad's bindings in gamepad.toml (F12). Both are written here
+The port's own settings are in nstrike.toml (also in the game: F10), the
+gamepad's bindings in gamepad.toml (F10, Gamepad tab). Both are written here
 at the first start.
