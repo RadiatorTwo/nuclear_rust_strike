@@ -339,7 +339,7 @@ thread_local! {
 /// with the x scale of 4:3 (HOMObjectIconDraw_ sizes its sprites by it).
 pub fn hud(on: bool) {
     if on {
-        if REDRAW.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
+        if REDRAW.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
             mem().wr8(DRAW_ALL, 1);
         }
         *SEEN.lock().unwrap() = Some(Instant::now());

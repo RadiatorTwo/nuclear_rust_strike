@@ -155,6 +155,40 @@ thread_local! {
     static FRAME: RefCell<Frame> = RefCell::new(Frame::default());
 }
 
+/// `NSTRIKE_DEPTH_LOG=1`: every 2 s the projected points, the vertices looked up and found,
+/// the draw offset, a vertex and a point (why vertices find no depth).
+fn depth_log() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("NSTRIKE_DEPTH_LOG").is_some_and(|v| v != "0"))
+}
+
+/// The log's counts: projections (terrain, model), points, vertices looked up, found; a vertex
+/// (x, y as f32 bits) and a point (key) last seen.
+static DLOG: [std::sync::atomic::AtomicU64; 8] = [const { std::sync::atomic::AtomicU64::new(0) }; 8];
+
+fn dlog_add(i: usize, n: u64) {
+    DLOG[i].fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn dlog_flush() {
+    use std::sync::atomic::Ordering::Relaxed;
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let mut l = LAST.lock().unwrap();
+    if l.is_some_and(|t| t.elapsed().as_secs() < 2) {
+        return;
+    }
+    *l = Some(std::time::Instant::now());
+    let v: Vec<u64> = DLOG.iter().map(|a| a.swap(0, Relaxed)).collect();
+    let m = super::mem();
+    let (ox, oy) = (m.rd32(DRAW_OFFSET) as i32, m.rd32(DRAW_OFFSET + 4) as i32);
+    let (vx, vy) = (f32::from_bits(v[6] as u32), f32::from_bits((v[6] >> 32) as u32));
+    let p = v[7] as u32;
+    super::log!(
+        "depth: scale {}, projections terrain {} model {}, points {}, vertices {} found {}; draw offset ({ox}, {oy}); a vertex ({vx:.2}, {vy:.2}) = 1/8 ({}, {}), a point 1/8 ({}, {})",
+        scale(), v[0], v[1], v[2], v[3], v[4], (vx * 8.0 * scale()).round() as i32 - ox, (vy * 8.0 * scale()).round() as i32 - oy, p as u16 as i16, (p >> 16) as u16 as i16
+    );
+}
+
 fn key(x: i16, y: i16) -> u32 {
     x as u16 as u32 | (y as u16 as u32) << 16
 }
@@ -187,6 +221,16 @@ pub struct View {
 
 pub fn view() -> Option<View> {
     *VIEW.lock().unwrap()
+}
+
+/// Projected points per game pixel (f32 bits): the projection may work at a multiple of the
+/// game's resolution, the renderer dividing (seen 2026-11-29: at 640x480 its centre was
+/// (640, 480), the vertices in 1/16 pixels; before, no vertex found its depth and every effect
+/// needing it was gone). From the terrain projection's centre against the resolution.
+static SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+
+fn scale() -> f32 {
+    f32::from_bits(SCALE.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 /// The sun of the same picture (`shadows::sun`).
@@ -224,7 +268,13 @@ fn project(c: &mut Cpu, addr: u32) {
     if addr == PROJECT_TERRAIN {
         let f = |a: u32| f32::from_bits(m.rd32(a));
         let (k, v) = (f(0x4d002c), c.r[ECX]);
-        *CAMERA.lock().unwrap() = [k * f(v) / 8.0, k * f(v + 4) / 8.0, f(v + 8) / 8.0, f(v + 0xc) / 8.0];
+        // the centre in the middle of a screen twice the resolution: scale 2 (a cockpit's
+        // smaller window rounds to 1)
+        let res = super::glide::resolution();
+        let s = (2.0 * f(v + 0xc) / 8.0 / res.1.max(1) as f32).round().clamp(1.0, 4.0);
+        SCALE.store(s.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        let d = 8.0 * s;
+        *CAMERA.lock().unwrap() = [k * f(v) / d, k * f(v + 4) / d, f(v + 8) / d, f(v + 0xc) / d];
         *SUN.lock().unwrap() = super::shadows::sun();
         // the camera's matrix (3 x 3 i16, 4096 = 1; the projection's floats are it / 8192 for
         // terrain points in half units: their depth would be half) and place
@@ -233,11 +283,19 @@ fn project(c: &mut Cpu, addr: u32) {
         *VIEW.lock().unwrap() = Some(View {
             rot: std::array::from_fn(|i| e(i as u32)),
             cam: [0, 4, 8].map(|o| m.rd32(0x503f54 + o) as i32),
-            focal: (k * f(v) / 8.0, k * f(v + 4) / 8.0),
-            centre: (f(v + 8) / 8.0 + ox, f(v + 0xc) / 8.0 + oy),
+            focal: (k * f(v) / d, k * f(v + 4) / d),
+            centre: (f(v + 8) / d + ox, f(v + 0xc) / d + oy),
         });
     }
     super::projection::run(c, addr, addr == PROJECT_MODEL);
+    if depth_log() {
+        dlog_add(if addr == PROJECT_TERRAIN { 0 } else { 1 }, 1);
+        dlog_add(2, n.min(0x10000) as u64);
+        if n > 0 {
+            DLOG[7].store(key(m.rd16(out) as i16, m.rd16(out + 2) as i16) as u64, std::sync::atomic::Ordering::Relaxed);
+        }
+        dlog_flush();
+    }
     // one borrow for the whole list (one per point cost ~2% of the game thread)
     FRAME.with_borrow_mut(|f| {
         for k in 0..n.min(0x10000) {
@@ -269,8 +327,9 @@ pub fn clear() {
 pub fn depth_near(x: f32, y: f32, reach: f32) -> Option<f32> {
     let m = super::mem();
     let (ox, oy) = (m.rd32(DRAW_OFFSET) as i32, m.rd32(DRAW_OFFSET + 4) as i32);
-    let (x, y) = (x * 8.0 - ox as f32, y * 8.0 - oy as f32);
-    let reach = (reach * 8.0).min(CELL as f32);
+    let s = 8.0 * scale();
+    let (x, y) = (x * s - ox as f32, y * s - oy as f32);
+    let reach = (reach * s).min(CELL as f32);
     FRAME.with_borrow_mut(|f| {
         if !f.cells_made {
             // the points sorted by cell (counting sort)
@@ -333,12 +392,21 @@ pub fn depths(verts: impl ExactSizeIterator<Item = (f32, f32)>, out: &mut Vec<f3
         // in the cockpit HUD modes) to the projected points
         let m = super::mem();
         let (ox, oy) = (m.rd32(DRAW_OFFSET) as i32, m.rd32(DRAW_OFFSET + 4) as i32);
+        let log = depth_log();
+        let s = 8.0 * scale();
         found.extend(verts.map(|(x, y)| {
+            if log {
+                DLOG[6].store(x.to_bits() as u64 | (y.to_bits() as u64) << 32, std::sync::atomic::Ordering::Relaxed);
+            }
             // rounded half away from zero as round() does, inline (round() was a call)
             let r = |v: f32| (v + 0.5f32.copysign(v)) as i32;
-            let (x, y) = (r(x * 8.0) - ox, r(y * 8.0) - oy);
+            let (x, y) = (r(x * s) - ox, r(y * s) - oy);
             points.get(key(x as i16, y as i16))
         }));
+        if log {
+            dlog_add(3, n as u64);
+            dlog_add(4, found.iter().filter(|f| f[0] != 0).count() as u64);
+        }
         // the common case: one z at every vertex
         if found.iter().all(|f| f[0] != 0 && f[1] == 0) {
             out.extend(found.iter().map(|f| f[0] as f32));
@@ -379,13 +447,13 @@ pub fn set_enabled(on: bool) {
     ENABLED.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The depth is made: for the AO, the dynamic lights, the shadows, the heat shimmer, the bloom (its mask) or the depth buffer.
+/// The depth is made: for the AO, the dynamic lights, the shadows, the heat shimmer, the bloom (its mask), the depth buffer or the sunlight.
 pub fn depth_wanted() -> bool {
-    enabled() || super::lights::enabled() || super::shadows::enabled() || super::bloom::enabled() || super::heat::enabled() || super::particles::enabled() || super::zbuffer::enabled()
+    enabled() || super::lights::enabled() || super::shadows::enabled() || super::bloom::enabled() || super::heat::enabled() || super::particles::enabled() || super::zbuffer::enabled() || super::sunlight::enabled()
 }
 
 /// `NSTRIKE_GBUFFER`: 0 the picture, 1 the depth, 2 the AO alone, 3 the lights alone, 4 the
-/// shadows alone, 5 the bloom alone.
+/// shadows alone, 5 the bloom alone, 6 the sunlight's terrain, water and factor.
 pub fn debug_view() -> i32 {
     static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
     *V.get_or_init(|| match std::env::var("NSTRIKE_GBUFFER").as_deref() {
@@ -394,6 +462,7 @@ pub fn debug_view() -> i32 {
         Ok("lights") => 3,
         Ok("shadows") => 4,
         Ok("bloom") => 5,
+        Ok("sun") => 6,
         _ => 0,
     })
 }
@@ -700,7 +769,7 @@ impl Ssao {
             // the shadows alone are shown as the AO alone
             let show = match debug_view() {
                 4 => 2,
-                5 => 0,
+                5 | 6 => 0,
                 v => v,
             };
             if show == 0 {

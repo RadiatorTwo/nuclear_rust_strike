@@ -43,6 +43,8 @@ Our own menu over the game, **F10**, with tabs (Tab, PgUp / PgDn or LB / RB turn
 - **Display**: window, fullscreen, frame rate, vsync, anti-aliasing, texture filter,
   widescreen, frame rate display
 - **Effects**: each one on or off, shadow quality
+- **Lighting**: the sun on slopes, sun and shade colour, water glint, haze, contrast,
+  saturation (in percent)
 - **Gamepad**: bindings (Enter / A: press a pad control to bind it, Delete / X unbinds)
 
 **F12** shows or hides the frame rate display (frames a second and a frame time graph).

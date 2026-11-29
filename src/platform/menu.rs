@@ -90,6 +90,9 @@ enum Row {
     Heat,
     Particles,
     Depth,
+    /// a lighting effect's switch and strength (`sunlight::Knob`)
+    LightOn(super::sunlight::Knob),
+    Light(super::sunlight::Knob),
     /// a gamepad action (`gamepad::ACTIONS`)
     Bind(usize),
     Reset,
@@ -98,6 +101,24 @@ enum Row {
 
 const DISPLAY: &[Row] = &[Row::Fullscreen, Row::Window, Row::FrameRate, Row::Vsync, Row::Msaa, Row::Filter, Row::Wide, Row::ShowFps, Row::Close];
 const EFFECTS: &[Row] = &[Row::Depth, Row::Ao, Row::Lights, Row::LitSmoke, Row::Shadows, Row::ShadowQuality, Row::Bloom, Row::Heat, Row::Particles, Row::Close];
+const LIGHTING: &[Row] = {
+    use super::sunlight::Knob;
+    &[
+        Row::LightOn(Knob::Sun),
+        Row::Light(Knob::Sun),
+        Row::LightOn(Knob::Tint),
+        Row::Light(Knob::Tint),
+        Row::LightOn(Knob::Glint),
+        Row::Light(Knob::Glint),
+        Row::LightOn(Knob::Haze),
+        Row::Light(Knob::Haze),
+        Row::LightOn(Knob::Contrast),
+        Row::Light(Knob::Contrast),
+        Row::LightOn(Knob::Saturation),
+        Row::Light(Knob::Saturation),
+        Row::Close,
+    ]
+};
 const PAD: &[Row] = &{
     let mut r = [Row::Close; gamepad::ACTIONS.len() + 2];
     let mut k = 0;
@@ -110,7 +131,7 @@ const PAD: &[Row] = &{
 };
 
 /// The pages (tabs): title and rows.
-const PAGES: [(&str, &[Row]); 3] = [("Display", DISPLAY), ("Effects", EFFECTS), ("Gamepad", PAD)];
+const PAGES: [(&str, &[Row]); 4] = [("Display", DISPLAY), ("Effects", EFFECTS), ("Lighting", LIGHTING), ("Gamepad", PAD)];
 
 pub struct Menu {
     /// the page shown (`PAGES`)
@@ -194,6 +215,12 @@ impl Menu {
             Row::Heat => (vec!["Off".into(), "On".into()], s.heat_shimmer as usize),
             Row::Particles => (vec!["Off".into(), "On".into()], s.particles as usize),
             Row::Depth => (vec!["Off".into(), "On".into()], s.depth_buffer as usize),
+            Row::LightOn(k) => (vec!["Off".into(), "On".into()], k.on() as usize),
+            Row::Light(k) => {
+                let c = k.choices();
+                let text = |n: u32| if n == 0 { "Off".to_string() } else { format!("{n}%") };
+                (c.iter().map(|&n| text(n)).collect(), c.iter().position(|&n| n == k.get()).unwrap_or(0))
+            }
             Row::Bind(_) | Row::Reset | Row::Close => (Vec::new(), 0),
         }
     }
@@ -231,6 +258,8 @@ impl Menu {
             Row::Heat => super::heat::set_enabled(k == 1),
             Row::Particles => super::particles::set_enabled(k == 1),
             Row::Depth => super::zbuffer::set_enabled(k == 1),
+            Row::LightOn(l) => l.set_on(k == 1),
+            Row::Light(l) => l.set(l.choices()[k]),
             Row::Bind(_) | Row::Reset | Row::Close => {}
         }
         None
@@ -433,6 +462,15 @@ impl Menu {
                 Row::Heat => "Heat shimmer",
                 Row::Particles => "Particles",
                 Row::Depth => "Depth buffer",
+                Row::Light(_) => "   Strength",
+                Row::LightOn(k) => match k {
+                    super::sunlight::Knob::Sun => "Sun on slopes",
+                    super::sunlight::Knob::Tint => "Sun and shade colour",
+                    super::sunlight::Knob::Glint => "Water glint",
+                    super::sunlight::Knob::Haze => "Haze",
+                    super::sunlight::Knob::Contrast => "Contrast",
+                    super::sunlight::Knob::Saturation => "Saturation",
+                },
                 Row::Bind(_) | Row::Reset | Row::Close => unreachable!(),
             };
             cv.label([rr[0] + 12, rr[1], rr[2], rr[3]], name, TEXT, 0, scale);
@@ -464,6 +502,16 @@ impl Menu {
             Row::Heat => "The air wavers above fire and explosions",
             Row::Particles => "Sparks and debris fly from explosions",
             Row::Depth => "Fixes triangles drawn in front of nearer ones",
+            Row::Light(super::sunlight::Knob::Contrast | super::sunlight::Knob::Saturation) => "100% unchanged",
+            Row::Light(_) => "How strong, when on",
+            Row::LightOn(k) => match k {
+                super::sunlight::Knob::Sun => "Slopes toward the sun brighter, away from it darker",
+                super::sunlight::Knob::Tint => "Warm where the sun shines, cool in the shade",
+                super::sunlight::Knob::Glint => "The sun glints on the waves",
+                super::sunlight::Knob::Haze => "Far things paler, as through air",
+                super::sunlight::Knob::Contrast => "More difference between light and dark",
+                super::sunlight::Knob::Saturation => "Stronger colours; below 100% greyer",
+            },
             Row::Bind(_) if self.capture.is_some() => "Press a pad control to add it (again: remove); a key gives up",
             Row::Bind(_) => "Enter / A: add or remove a control   Delete / X: none",
             Row::ShadowQuality => match settings::get().shadow_quality {

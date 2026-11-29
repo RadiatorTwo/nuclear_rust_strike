@@ -11,6 +11,7 @@ pub mod ao;
 pub mod lights;
 pub mod bloom;
 pub mod heat;
+pub mod sunlight;
 pub mod particles;
 pub mod zbuffer;
 pub mod shadows;
@@ -997,6 +998,7 @@ pub fn run_game(img: &Image, game_dir: PathBuf) -> u32 {
     shadows::init();
     bloom::init();
     heat::init();
+    sunlight::init();
     particles::init();
     zbuffer::init();
     m.map(TIB, TIB + 0x1000);

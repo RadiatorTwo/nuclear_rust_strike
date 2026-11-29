@@ -360,7 +360,7 @@ Left out: FCop's dialogs (`dialog/`), gamepads, cheats, recording, display setti
   flag) `clock_` (0x4a5c7e, hooked) runs 4 times as fast and `Sleep` is 4 times shorter
   (kernel32 `sleep`). Mission 1's text: 8.4 s originally, 3.4 s at 3x.
 - `src/platform/menu.rs` (new): our menu on F10 alone (VK 0x79, not passed to the game),
-  pages behind tabs as recomp_kit's `options.rs` (2026-11-28): Display, Effects, Gamepad;
+  pages behind tabs as recomp_kit's `options.rs` (2026-11-28): Display, Effects, Lighting, Gamepad;
   Tab / PgUp / PgDn / LB / RB or a click on a tab turn the page, a long page scrolls in small
   text, it opens at the page shown last. Drawn into
   the window's overlay (640x480 ARGB, over the picture's 4:3 middle; font `font.rs` from
@@ -415,6 +415,13 @@ Left out: FCop's dialogs (`dialog/`), gamepads, cheats, recording, display setti
   takes it off (cockpit HUD modes: the 3D window's corner, (10, 10) at 800x600; without it
   no vertex was found and the cockpit had no AO). Camera from the terrain projection's view (800x600:
   3000 pixels per unit, narrow and far). Effects page, `NSTRIKE_SSAO`, `NSTRIKE_GBUFFER=depth|ao`.
+  The projection may work at a multiple of the game's resolution (2026-11-29: at 640x480 its
+  centre was (640, 480), the vertices in 1/16 pixels; seen after `game_files` was emptied,
+  why not known; also at higher resolutions): `ao::SCALE` from the terrain projection's
+  centre against grSstWinOpen's resolution (`glide::resolution`), used by `depths`,
+  `depth_near` and the camera (`camera`, `view`, `centre`). Without it no vertex found its
+  depth: every effect needing it (AO, shadows, lights, sunlight) was gone.
+  `NSTRIKE_DEPTH_LOG=1` logs the scale, points, vertices looked up and found every 2 s.
 - `src/platform/lights.rs` (new, as future_rust_cop's): dynamic lights. The game's effects are
   pyros (sequences from PYROS.PAK, global), all drawn by 0x430970 (hooked: sequence at pyro
   +0x38); `wide::alloc_poly` notes per primitive who made it (pyro sequence, else
@@ -504,6 +511,25 @@ Left out: FCop's dialogs (`dialog/`), gamepads, cheats, recording, display setti
   projection (`ao::view`). The terrain projection's float matrix is it / 8192 (`[0x4f3a9c]`,
   terrain points in half units): taken first, the particles were half as deep and in front of
   everything. Setting `particles` (Effects page, `NSTRIKE_PARTICLES`), `NSTRIKE_PARTICLE_LOG=1`.
+- `src/platform/sunlight.rs` (new, 2026-11-28): lighting. The game lights its models by the sun
+  but not the terrain. Its height map (Heights_GetTerrainHeight_ 0x45c24c: bytes at `[0x522eb0]`,
+  rows of `[0x51f07c] + 1`, `[0x51f070] + 1` rows, a point every 256 units in x and z, height
+  (byte & 0x7f) * 32, bit 0x80 water) is a texture (RG8, compared every 30 pictures). A pixel's
+  world place from its depth and `ao::view` (rot rows, cam; view y up = camera y down): terrain
+  where it lies on the map (tolerance grows with the slope), water where the map says so. Pass
+  `light` after the AO (multiplied): on terrain the sun's angle to the slope (steepened up to 4
+  times by the strength: the height map is gentle, 100% hardly showed) against flat ground
+  (sun `[0x503f28]`), everywhere warm sun / cool shade (shadow map lookup). Pass `grade` after
+  the heat shimmer, before the bloom (copy): a glint on the water (made-up waves), haze by depth
+  (from 0.85 times the ground's depth at the picture's middle to its top edge's, rays met with the height map; the
+  depth of the middle pixel flickered: the rotor turns over it; 0.9-1.8 times it hardly showed: the
+  camera is narrow, the top edge only ~1.2 times as far; at most 0.7), the water's waves lit by the
+  sun, contrast, saturation. F10 Lighting
+  page (a switch `Row::LightOn` and a strength `Row::Light` each), settings `sun_light`, `sun_tint`, `water_glint`, `haze`,
+  `contrast`, `saturation` in percent and `*_on` switches (`NSTRIKE_SUN`, `_SUN_TINT`, `_GLINT`, `_HAZE`,
+  `_CONTRAST`, `_SATURATION`: these switch on too; `NSTRIKE_SUN_AMBIENT`; `NSTRIKE_SUN_LOG=1` logs
+  camera, haze depth, switches every 2 s); `NSTRIKE_GBUFFER=sun`: red terrain, blue
+  water, green half the slope factor.
 - `src/platform/stats.rs` (new, 2026-11-28, recomp_kit's): the frame rate display: fps, mean,
   longest and 99% frame time, a frame time graph (4 s, 0-20 ms), drawn by `gl::paint` in the
   window's top left corner after the screenshot (`Look::stats`); pictures counted in

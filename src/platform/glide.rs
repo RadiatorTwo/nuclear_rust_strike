@@ -274,6 +274,8 @@ struct Glide {
     /// heat shimmer (`heat.rs`): this picture's sources, and the pass
     heat_sources: Vec<super::heat::Source>,
     heat: Option<super::heat::Heat>,
+    /// sun on the terrain, glint, haze, grading (`sunlight.rs`)
+    sunlight: Option<super::sunlight::Sunlight>,
 
     /// `add`'s scratch: the vertices' depths
     zs: Vec<f32>,
@@ -874,6 +876,7 @@ impl Glide {
                 bloom: None,
                 heat_sources: Vec::new(),
                 heat: None,
+                sunlight: None,
 
                 zs: Vec::new(),
             };
@@ -1218,6 +1221,7 @@ impl Glide {
         if ao || sun.is_some() {
             self.ssao.get_or_insert_with(|| super::ao::Ssao::new(gl)).run(gl, tex, ms, target, map, out, ao, sun.as_ref());
         }
+        self.sunlight.get_or_insert_with(|| super::sunlight::Sunlight::new(gl)).light(gl, tex, ms, target, map, out, sun.as_ref());
         if let (true, Some(cam)) = (super::lights::enabled(), super::ao::camera(target, map)) {
             let merged = super::lights::merge(&lights);
             self.lighting.get_or_insert_with(|| super::lights::Lighting::new(gl)).run(gl, tex, ms, target, cam, out, &merged);
@@ -1226,6 +1230,9 @@ impl Glide {
         if let (true, Some((focal, _))) = (super::heat::enabled(), super::ao::camera(target, map)) {
             let clip = [0, 0, target.0 as i32, target.1 as i32];
             self.heat.get_or_insert_with(|| super::heat::Heat::new(gl)).run(gl, tex, ms, target, out, clip, focal, &heat_sources);
+        }
+        if let Some(s) = self.sunlight.as_mut() {
+            s.grade(gl, tex, ms, target, map, out);
         }
         if super::bloom::enabled() {
             let clip = [0, 0, target.0 as i32, target.1 as i32];
@@ -2108,6 +2115,9 @@ fn sst_win_close(_: &mut Cpu) -> u32 {
         if let Some(mut h) = g.heat.take() {
             h.delete(gl);
         }
+        if let Some(mut s) = g.sunlight.take() {
+            s.delete(gl);
+        }
         // this thread's own objects (other threads' cannot be deleted here)
         if let Some(l) = g.locals.remove(&thread_id()) {
             l.delete(gl);
@@ -2562,6 +2572,11 @@ fn sst_screen_width(c: &mut Cpu) -> u32 {
     let w = with(|g, _| g.res.0).unwrap_or(640);
     c.r[EDX] = 0;
     w
+}
+
+/// The game's resolution (grSstWinOpen's).
+pub fn resolution() -> (u32, u32) {
+    with(|g, _| g.res).unwrap_or((640, 480))
 }
 
 fn sst_screen_height(_: &mut Cpu) -> u32 {

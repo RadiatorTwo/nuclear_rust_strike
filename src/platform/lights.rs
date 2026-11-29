@@ -349,7 +349,7 @@ impl Lighting {
             5 => 0,
             v => v,
         };
-        if merged.is_empty() && show != 3 || matches!(show, 1 | 2 | 4) {
+        if merged.is_empty() && show != 3 || matches!(show, 1 | 2 | 4 | 6) {
             return;
         }
         let (w, h) = (target.0 as i32, target.1 as i32);

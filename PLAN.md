@@ -170,6 +170,11 @@ Updated 2026-11-08. Details on how things work: CLAUDE.md.
       lights (by distance; half from lights behind, aside within 1.5 reach), per primitive (a
       vertex attribute `tint`). Setting `lit_smoke` (F11), only with the lights on;
       `NSTRIKE_SMOKE_STRENGTH`. Open: the user's look
+- [x] Lighting (2026-11-28, `sunlight.rs`): the sun on the terrain's slopes from the game's
+      height map (`[0x522eb0]`, a byte per 256 units, bit 0x80 water) against the pixel's world
+      place from its depth; warm sun, cool shade (the shadow map); a sun glint on the water;
+      haze by depth; contrast and saturation. F10 Lighting page, percentages. Open: the user's
+      values, a real water shader (reflection, waves from Rndr_GetSwellHeight_)
 - [x] Our own particles (2026-11-12, `particles.rs`): sparks and debris at the game's
       explosions (pyros made by 0x42ff50), parabolas for the picture's time, drawn with their
       depth into the 3D picture. Setting `particles` (F11). Smoke left to the game's

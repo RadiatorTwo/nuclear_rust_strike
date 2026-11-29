@@ -141,7 +141,7 @@ pub fn render_shadow(c: &mut crate::rt::Cpu) {
 }
 
 /// How dark a shadow is (0...1).
-pub const STRENGTH: f32 = 0.5;
+pub const STRENGTH: f32 = 0.65;
 
 /// Toward the sun in the shaders' view space (x right, y up, z ahead), unit; None when the
 /// game has none.
