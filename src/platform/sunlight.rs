@@ -257,8 +257,7 @@ uniform float ambient;     // the sky's share of the light on flat ground in the
 uniform int use_sun;       // the shadow map
 uniform int show;
 out vec4 o;
-const float PI = 3.14159265;
-// GGX: the microfacets' distribution, the visibility (Smith, Schlick's k; 1 / (4 nl nv)
+const float PI = 3.14159265;// GGX: the microfacets' distribution, the visibility (Smith, Schlick's k; 1 / (4 nl nv)
 // included), Fresnel (Schlick)
 float D_ggx(float nh, float a) {
     float a2 = a * a, d = nh * nh * (a2 - 1.0) + 1.0;
@@ -303,7 +302,16 @@ void main() {
     float nh = max(dot(nb, h), 0.0), vh = max(dot(v, h), 0.0);
     float up = dot(nb, upv);
     float lit = 1.0;
-    if (use_sun != 0) lit = 1.0 - shadow(p, nv);
+    if (use_sun != 0) {
+        // the shadow terminator: on steep ground a triangle may face away from the sun while the
+        // smooth normal it is lit by still sees it; its own mountain then shadowed it whole,
+        // black triangles with sharp edges among lit ones (2026-11-30; moving the lookup toward
+        // the sun by a grid cell did not reach past the mountain). A face turned from the sun
+        // takes no shadow (as before the smooth normals: its light is the smooth normal's),
+        // faded in over the face's own angle to the sun.
+        vec3 ng = own ? N(q, z, p, 1) : nv;
+        lit = 1.0 - shadow(p, nv, ng) * smoothstep(-0.1, 0.2, dot(ng, sv));
+    }
     // the light: the sun (warm) and the sky from above (cool; a little
     // of the ground's colour from below)
     vec3 sunc = mix(vec3(1.0), vec3(1.0, 0.92, 0.78), tint_k);
@@ -445,6 +453,7 @@ impl Sunlight {
                 gl.bind_texture(glow::TEXTURE_2D, Some(v.tex));
                 gl.uniform_1_i32(u("staps").as_ref(), look.taps);
                 gl.uniform_1_f32(u("sstep").as_ref(), look.step);
+                gl.uniform_1_f32(u("sslope").as_ref(), ao::tune("NSTRIKE_SHADOW_SLOPE", 1.0));
                 let [x, y, z] = v.axes;
                 gl.uniform_3_f32(u("sx").as_ref(), x[0], x[1], x[2]);
                 gl.uniform_3_f32(u("sy").as_ref(), y[0], y[1], y[2]);

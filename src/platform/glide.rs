@@ -1809,11 +1809,17 @@ impl Glide {
         let quad = if n == 2 { Some(self.line_offsets(xy(0), xy(1))) } else { None };
         // the view-space depth of each vertex (3D picture, AO on), by its place
         let mut z = std::mem::take(&mut self.zs);
+        // every corner's depth is its own projected point's (not made up from the others):
+        // only such primitives cast shadows. A corner without a point took the others' depth; in
+        // a narrow gap between steep slopes that lies far off, and the caster, a triangle out of
+        // place, cast dark triangles (2026-11-30).
+        let mut sure = false;
         if let Some(own) = self.own_z {
             z.clear();
             z.extend_from_slice(&own[..n]);
+            sure = true;
         } else if self.gbuf && self.gdepth.is_some() {
-            super::ao::depths((0..n).map(xy), &mut z);
+            sure =super::ao::depths((0..n).map(xy), &mut z);
         } else {
             z.clear();
             z.resize(verts.len(), 0.0);
@@ -1936,8 +1942,12 @@ impl Glide {
         }
         self.zs = z;
         if self.cast_only {
-            self.cast(start, verts.len());
-        } else if self.no_cast {
+            if sure {
+                self.cast(start, verts.len());
+            } else {
+                self.batch.truncate(start);
+            }
+        } else if self.no_cast || !sure {
             self.no_cast_parts.push((start, self.batch.len()));
         }
     }

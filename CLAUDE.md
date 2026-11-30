@@ -441,7 +441,9 @@ Left out: FCop's dialogs (`dialog/`), gamepads, cheats, recording, display setti
   the test script: Space, Q, E after flying forward (`46000:Up*3000 49500:Space*3000`).
 - `src/platform/shadows.rs` (new): sun shadows from a shadow map of the game's own triangles.
   `glide::flush` keeps the 3D triangles that write depth (gmode 1, all corners with depth) as
-  casters (batched vertices, chroma key in the constant colour's place); `post_3d` draws them
+  casters (only when every corner found its own projected point: `ao::depths` gives a corner
+  without one the others' depth; in narrow gaps between steep slopes such a caster lay far
+  out of place and cast dark triangles, 2026-11-30) (batched vertices, chroma key in the constant colour's place); `post_3d` draws them
   from the sun (orthographic, 2048², view space rebuilt from screen position and depth; keyed
   and low-alpha texels cut: palm fronds) and the AO's half-resolution pass looks them up
   (3x3 hardware PCF; applied with the AO, also with it off). The sun is the game's:
@@ -536,7 +538,9 @@ Left out: FCop's dialogs (`dialog/`), gamepads, cheats, recording, display setti
   terrain as one list (~1600 points, a grid 512 apart in x and z in half units, rows of
   varying length, water points swaying). `ao::terrain_normals` finds each point's grid
   neighbours (`(x/512, z/512)` rounded), its normal by central differences, turned into view
-  space (y up) by the projection's matrix (eax) and facing the camera, kept by screen position
+  space (y up) by the projection's matrix (eax), turned toward the camera by the whole list's
+  majority, not each point's own (a steep ridge's or a narrow gap's far wall's smooth normal
+  faces away; turned round alone it pointed into the ground: dark triangles), kept by screen position
   (`Frame::normals`). `Glide::add` gives a primitive's corners these normals when all have
   one (vertex words 24..27, attribute 8; `VERTEX` 27), interpolated (noperspective) and
   written octahedron-encoded into the depth attachment's b, a (now RGBA32F; 9 none);
@@ -567,7 +571,13 @@ Left out: FCop's dialogs (`dialog/`), gamepads, cheats, recording, display setti
   vertex colour, untextured ones the vertex colour / 0.7, the game's mean light). `LIGHT_FS`
   lights it: the sun (GGX specular, Lambert diffuse, shadow) and a hemispheric sky (`AMBIENT`
   0.3 of the sun; a little ground colour from below), roughness terrain 0.9, models 0.5,
-  water 0.08 with Fresnel's sky reflection; normalised so flat ground in the sun is 1.1 times
+  water 0.08 with Fresnel's sky reflection; the shadow terminator (a steep triangle faces away
+  from the sun while its smooth normal sees it: its own ridge shadowed it whole, dark triangles):
+  a face turned from the sun (normal from the depth) takes no shadow, faded in over its angle
+  to the sun (-0.1..0.2; moving the lookup 300 units toward the sun did not reach past the
+  mountain); a face the sun grazes is looked up nearer the sun by the depth its slope gains
+  over the PCF's reach (`shadows::GLSL` `sslope`, tan at most ~6.6; it shadowed itself, steep
+  triangles half dark; `NSTRIKE_SHADOW_SLOPE`, 0 off); normalised so flat ground in the sun is 1.1 times
   its albedo; bounded 0..16, NaN/infinity replaced (the water's glint passed half floats'
   range at single pixels, the bloom spread it into a flickering black square; the bloom
   skips such pixels too); gamma encoded out. `sun_light` mixes between the albedo unlit (0) and lit whole

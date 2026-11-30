@@ -241,12 +241,20 @@ uniform vec4 srect;
 uniform vec2 sdepth;
 uniform int staps;         // the lookup's taps: (2 staps + 1)², `sstep` texels apart
 uniform float sstep;
-float shadow(vec3 p, vec3 n) {
+uniform float sslope;      // the slope's bias: 0 none, 1 the lookup's reach
+// n the normal lit by, ng the face's own (from the depth)
+float shadow(vec3 p, vec3 n, vec3 ng) {
     // faces turned away are the game's own shading
     if (dot(n, -sz) <= 0.02) return 0.0;
     vec2 texel = (srect.zw - srect.xy) / vec2(textureSize(smap, 0));
-    // off the surface by a texel or two (against acne), more where the sun grazes it
-    vec3 o = p + n * (2.0 * max(texel.x, texel.y));
+    float tx = max(texel.x, texel.y);
+    // a face the sun grazes rises steeply in the map within the lookup's reach: compared there,
+    // it shadowed itself, steep triangles half dark (acne, 2026-12-01). Toward the sun by the
+    // depth it gains over the reach (tan of the angle, at most ~6.6).
+    float c = clamp(dot(ng, -sz), 0.15, 1.0);
+    float reach = (float(staps) * sstep + 1.0) * tx;
+    // off the surface by a texel or two (against acne)
+    vec3 o = p + n * (2.0 * tx) - sz * (sslope * reach * sqrt(1.0 - c * c) / c);
     vec3 l = vec3(dot(o, sx), dot(o, sy), dot(o, sz));
     vec2 uv = (l.xy - srect.xy) / (srect.zw - srect.xy);
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 0.0;
@@ -259,6 +267,7 @@ float shadow(vec3 p, vec3 n) {
     float k = float(2 * staps + 1);
     return 1.0 - lit / (k * k);
 }
+float shadow(vec3 p, vec3 n) { return shadow(p, n, n); }
 "#;
 
 /// The shadow map: its program, vertex array and buffer, depth texture and framebuffer. Made

@@ -139,8 +139,10 @@ struct Frame {
     cell_next: Vec<u32>,
     cells_made: bool,
     /// the terrain's smooth normals (Gouraud) by screen position, view space (y up, as the
-    /// shaders' `P`), facing the camera
+    /// shaders' `P`), pointing up out of the ground
     normals: KeyMap<[f32; 3]>,
+    /// one terrain list's normals before they go into `normals` (kept: no allocation per picture)
+    list_normals: Vec<(u32, [f32; 3])>,
     /// the terrain's grid points (column | row << 16, 512 half units apart) by screen position
     /// (`tone.rs`)
     cells: KeyMap<u32>,
@@ -350,8 +352,10 @@ fn terrain_normals(src: u32, mat: u32, out: u32, n: u32) {
     let cell = |p: [f32; 3]| ((p[0] / 512.0).round() as i32, (p[2] / 512.0).round() as i32);
     let gk = |(i, j): (i32, i32)| i as u16 as u32 | (j as u16 as u32) << 16;
     FRAME.with_borrow_mut(|f| {
-        let Frame { normals, cells, grid, .. } = f;
+        let Frame { normals, cells, grid, list_normals, .. } = f;
         grid.clear();
+        list_normals.clear();
+        let mut away = 0usize;
         for k in 0..n {
             grid.insert(gk(cell(pt(k))), k);
         }
@@ -382,11 +386,19 @@ fn terrain_normals(src: u32, mat: u32, out: u32, n: u32) {
                 continue;
             }
             v = v.map(|e| e / l);
-            // facing the camera (the position in the shaders' space: y flipped too)
+            // turned away from the camera (the position in the shaders' space: y flipped too)
             if v[0] * pc[0] - v[1] * pc[1] + v[2] * pc[2] > 0.0 {
-                v = v.map(|e| -e);
+                away += 1;
             }
-            normals.insert(at_screen, v);
+            list_normals.push((at_screen, v));
+        }
+        // The side is the list's, not each point's: the visible ground mostly faces the camera.
+        // A point's own smooth normal may face away where the ground is steep (a ridge's top,
+        // a narrow gap's far wall): turned round by itself it pointed into the ground, lit from
+        // below: dark triangles (2026-11-30).
+        let flip = 2 * away > list_normals.len();
+        for &(k, v) in list_normals.iter() {
+            normals.insert(k, if flip { v.map(|e| -e) } else { v });
         }
     });
 }
@@ -839,6 +851,7 @@ impl Ssao {
                     gl.uniform_1_i32(u("smap").as_ref(), 2);
                     gl.uniform_1_i32(u("staps").as_ref(), look.taps);
                     gl.uniform_1_f32(u("sstep").as_ref(), look.step);
+                    gl.uniform_1_f32(u("sslope").as_ref(), tune("NSTRIKE_SHADOW_SLOPE", 1.0));
                     let [x, y, z] = v.axes;
                     gl.uniform_3_f32(u("sx").as_ref(), x[0], x[1], x[2]);
                     gl.uniform_3_f32(u("sy").as_ref(), y[0], y[1], y[2]);

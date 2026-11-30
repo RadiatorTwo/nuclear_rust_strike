@@ -48,6 +48,13 @@ Updated 2026-11-08. Details on how things work: CLAUDE.md.
 
 ### 2. Sound
 - [x] Miles: samples and timers (not checked by ear yet)
+- [ ] **Open (2026-12-01): the sound effects die during a mission** (seen twice by the user;
+      music not known; around a pause "GAME PAUSED" once). The console shows nothing but the
+      usual `AIL_set_sample_loop_block ... ignored`. Our test (fire, P, P, fire) kept playing
+      (start_sample "4 of 16 playing"). Next: the user runs
+      `$env:NSTRIKE_AIL_LOG=1; ./target/release/nstrike.exe *> ail.log` until it happens; read
+      the end of `ail.log` (start/stop/status per handle, "n of 16 playing"). Ideas: a voice
+      never ending (status stays PLAYING, the game waits for handles), `dsound`'s mixer.
 - [x] MIDI music: send_channel_voice_message to rustysynth with the game's SoundFont
       `AUD_IMS1.SF2` (`midi.rs`), mixed into the sound output
 
@@ -156,6 +163,28 @@ Updated 2026-11-08. Details on how things work: CLAUDE.md.
       as casters (`pictures::shadow_ring`); in the ring faces turned away from the camera are
       made too (`shadows::model_face`, 2026-11-11). Open: the terrain beyond the picture casts nothing
       (its table is full at 16:9); cost ~30%
+- [ ] **In progress (2026-12-01, not committed): dark triangles on very steep mountains with
+      narrow gaps between them.** Shadows only (gone with `shadows` off, user-tested). The dark
+      areas have sharp edges along the terrain's triangles: decided per face, not a cast shadow's
+      shape. Screenshots: `shots/s108320.png` (before attempts 3-5, black), `shots/s029850.png`
+      (after attempt 4, dark grey). Attempts, all kept in the working tree:
+      1. `ao::terrain_normals`: smooth normals turned toward the camera by the list's majority,
+         not per point (a ridge point turned alone pointed into the ground). No visible change.
+      2. `glide.rs` `add`: a primitive casts only when every corner found its own projected
+         point (`ao::depths` returns `sure`; it gave a corner without one the others' depth).
+         User: "besser, aber noch nicht gut".
+      3. Shadow lookup moved toward the sun by 300 units for faces turned from the sun
+         (replaced by 4). No change.
+      4. `sunlight.rs` LIGHT_FS: shadow faded out by the face's own angle to the sun
+         (`smoothstep(-0.1, 0.2, dot(ng, sv))`, ng = `N(q, z, p, 1)`): the shadow terminator
+         (the light uses the smooth normal). Black -> dark grey, still there.
+      5. `shadows::GLSL` `shadow(p, n, ng)`: slope bias, looked up toward the sun by the depth
+         the face gains over the PCF's reach (tan, c clamped to 0.15), uniform `sslope`,
+         `NSTRIKE_SHADOW_SLOPE` (default 1, 0 off). Not yet tested by the user.
+      Next: user compares `NSTRIKE_SHADOW_SLOPE=0` and `=2` at such a place. Brighter with 2:
+      acne, tune the default. No difference: look at `NSTRIKE_GBUFFER=shadows` there (shadow
+      alone). Also to try: `shadow_quality` low (AO pass, facet normals) vs high. After 5
+      attempts: question the approach (per-face decisions with smooth lighting) before more.
 - [x] Step 4, bloom (2026-11-11, `bloom.rs`, FCop's): the bright part of the 3D picture
       (threshold lower where the mask says additive), a chain of 6 levels down and up, added
       before the HUD. Setting `bloom` (F11). Mission 1: no measurable cost (~180 fps either way)
