@@ -90,6 +90,7 @@ enum Row {
     Heat,
     Particles,
     Depth,
+    Tonemap,
     /// a lighting effect's switch and strength (`sunlight::Knob`)
     LightOn(super::sunlight::Knob),
     Light(super::sunlight::Knob),
@@ -104,18 +105,11 @@ const EFFECTS: &[Row] = &[Row::Depth, Row::Ao, Row::Lights, Row::LitSmoke, Row::
 const LIGHTING: &[Row] = {
     use super::sunlight::Knob;
     &[
+        Row::Tonemap,
         Row::LightOn(Knob::Sun),
         Row::Light(Knob::Sun),
         Row::LightOn(Knob::Tint),
         Row::Light(Knob::Tint),
-        Row::LightOn(Knob::Glint),
-        Row::Light(Knob::Glint),
-        Row::LightOn(Knob::Haze),
-        Row::Light(Knob::Haze),
-        Row::LightOn(Knob::Contrast),
-        Row::Light(Knob::Contrast),
-        Row::LightOn(Knob::Saturation),
-        Row::Light(Knob::Saturation),
         Row::Close,
     ]
 };
@@ -215,6 +209,10 @@ impl Menu {
             Row::Heat => (vec!["Off".into(), "On".into()], s.heat_shimmer as usize),
             Row::Particles => (vec!["Off".into(), "On".into()], s.particles as usize),
             Row::Depth => (vec!["Off".into(), "On".into()], s.depth_buffer as usize),
+            Row::Tonemap => {
+                let all = settings::Tonemap::ALL;
+                (vec!["Off".into(), "Soft".into(), "AgX".into(), "ACES".into()], all.iter().position(|&t| t == s.tonemap).unwrap_or(0))
+            }
             Row::LightOn(k) => (vec!["Off".into(), "On".into()], k.on() as usize),
             Row::Light(k) => {
                 let c = k.choices();
@@ -258,6 +256,7 @@ impl Menu {
             Row::Heat => super::heat::set_enabled(k == 1),
             Row::Particles => super::particles::set_enabled(k == 1),
             Row::Depth => super::zbuffer::set_enabled(k == 1),
+            Row::Tonemap => super::tonemap::set_curve(settings::Tonemap::ALL[k]),
             Row::LightOn(l) => l.set_on(k == 1),
             Row::Light(l) => l.set(l.choices()[k]),
             Row::Bind(_) | Row::Reset | Row::Close => {}
@@ -462,14 +461,11 @@ impl Menu {
                 Row::Heat => "Heat shimmer",
                 Row::Particles => "Particles",
                 Row::Depth => "Depth buffer",
+                Row::Tonemap => "Tone mapping (HDR)",
                 Row::Light(_) => "   Strength",
                 Row::LightOn(k) => match k {
-                    super::sunlight::Knob::Sun => "Sun on slopes",
+                    super::sunlight::Knob::Sun => "Sunlight",
                     super::sunlight::Knob::Tint => "Sun and shade colour",
-                    super::sunlight::Knob::Glint => "Water glint",
-                    super::sunlight::Knob::Haze => "Haze",
-                    super::sunlight::Knob::Contrast => "Contrast",
-                    super::sunlight::Knob::Saturation => "Saturation",
                 },
                 Row::Bind(_) | Row::Reset | Row::Close => unreachable!(),
             };
@@ -502,18 +498,19 @@ impl Menu {
             Row::Heat => "The air wavers above fire and explosions",
             Row::Particles => "Sparks and debris fly from explosions",
             Row::Depth => "Fixes triangles drawn in front of nearer ones",
-            Row::Light(super::sunlight::Knob::Contrast | super::sunlight::Knob::Saturation) => "100% unchanged",
             Row::Light(_) => "How strong, when on",
             Row::LightOn(k) => match k {
-                super::sunlight::Knob::Sun => "Slopes toward the sun brighter, away from it darker",
+                super::sunlight::Knob::Sun => "Sun and sky light the scene; strength: the sun's share",
                 super::sunlight::Knob::Tint => "Warm where the sun shines, cool in the shade",
-                super::sunlight::Knob::Glint => "The sun glints on the waves",
-                super::sunlight::Knob::Haze => "Far things paler, as through air",
-                super::sunlight::Knob::Contrast => "More difference between light and dark",
-                super::sunlight::Knob::Saturation => "Stronger colours; below 100% greyer",
             },
             Row::Bind(_) if self.capture.is_some() => "Press a pad control to add it (again: remove); a key gives up",
             Row::Bind(_) => "Enter / A: add or remove a control   Delete / X: none",
+            Row::Tonemap => match settings::get().tonemap {
+                settings::Tonemap::Off => "Light above white is clipped",
+                settings::Tonemap::Soft => "Unchanged up to bright, then a soft shoulder",
+                settings::Tonemap::Agx => "Natural; highlights turn white gently",
+                settings::Tonemap::Aces => "Film look: more contrast and colour",
+            },
             Row::ShadowQuality => match settings::get().shadow_quality {
                 settings::ShadowQuality::Low => "Fastest; things at the screen's edge may lose theirs",
                 settings::ShadowQuality::Mid => "Everything around casts; soft edges",

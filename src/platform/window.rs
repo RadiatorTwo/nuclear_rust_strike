@@ -220,6 +220,17 @@ fn scripted_run() -> bool {
     *S.get_or_init(|| std::env::var_os("NSTRIKE_INPUT").is_some())
 }
 
+/// The window opens without taking the foreground: a scripted run, or NSTRIKE_BACKGROUND set.
+fn background_run() -> bool {
+    scripted_run() || std::env::var_os("NSTRIKE_BACKGROUND").is_some()
+}
+
+/// A monitor other than the primary one (a test run's window stays out of the user's way).
+fn other_monitor(el: &ActiveEventLoop) -> Option<winit::monitor::MonitorHandle> {
+    let main = el.primary_monitor();
+    el.available_monitors().find(|m| Some(m) != main.as_ref())
+}
+
 /// The scripted input's items (NSTRIKE_INPUT, or the file it names with `@`), comments removed.
 pub fn script_text() -> &'static str {
     static TEXT: OnceLock<String> = OnceLock::new();
@@ -879,11 +890,25 @@ impl App {
             Some((w, h)) => attrs.with_inner_size(winit::dpi::PhysicalSize::new(w, h)),
             None => attrs.with_inner_size(LogicalSize::new(1280.0, 960.0)),
         };
-        let attrs = attrs.with_fullscreen(set.fullscreen.then_some(winit::window::Fullscreen::Borderless(None)));
+        // a test run (NSTRIKE_INPUT, NSTRIKE_BACKGROUND) opens inactive, on another monitor if any
+        let background = background_run();
+        let away = background.then(|| other_monitor(el)).flatten();
+        let attrs = attrs.with_fullscreen(set.fullscreen.then_some(winit::window::Fullscreen::Borderless(away.clone())));
+        let attrs = match &away {
+            Some(m) => {
+                let (p, s) = (m.position(), m.size());
+                let (w, h) = set.window.unwrap_or((1280, 960));
+                let x = p.x + (s.width as i32 - w as i32).max(0) / 2;
+                let y = p.y + (s.height as i32 - h as i32).max(0) / 2;
+                attrs.with_position(winit::dpi::PhysicalPosition::new(x, y))
+            }
+            None => attrs,
+        };
+        let attrs = attrs.with_active(!background);
         let (win, gl) = Gl::new(el, attrs);
         // to the front, while our start window still has the foreground (Windows lets only the
         // foreground's process bring a window forward)
-        if !scripted_run() {
+        if !background {
             win.focus_window();
         }
         note_refresh(&win);

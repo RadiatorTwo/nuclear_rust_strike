@@ -274,8 +274,10 @@ struct Glide {
     /// heat shimmer (`heat.rs`): this picture's sources, and the pass
     heat_sources: Vec<super::heat::Source>,
     heat: Option<super::heat::Heat>,
-    /// sun on the terrain, glint, haze, grading (`sunlight.rs`)
+    /// the PBR lighting (`sunlight.rs`)
     sunlight: Option<super::sunlight::Sunlight>,
+    /// HDR back into 0..1 (`tonemap.rs`)
+    tonemap: Option<super::tonemap::Pass>,
 
     /// `add`'s scratch: the vertices' depths
     zs: Vec<f32>,
@@ -425,6 +427,8 @@ pub fn vertex_layout(gl: &glow::Context) {
         gl.vertex_attrib_pointer_f32(6, 1, glow::FLOAT, false, 4 * VERTEX as i32, 80);
         gl.enable_vertex_attrib_array(7);
         gl.vertex_attrib_pointer_f32(7, 3, glow::FLOAT, false, 4 * VERTEX as i32, 84);
+        gl.enable_vertex_attrib_array(8);
+        gl.vertex_attrib_pointer_f32(8, 3, glow::FLOAT, false, 4 * VERTEX as i32, 96);
     }
 }
 
@@ -440,8 +444,10 @@ layout(location = 4) in uvec4 mode;
 layout(location = 5) in vec4 box;
 layout(location = 6) in float z;
 layout(location = 7) in vec3 tint;
+layout(location = 8) in vec3 nrm;
 out vec4 vcol;
 flat out vec3 vtint;
+noperspective out vec3 vnrm;
 noperspective out float vinvz;
 noperspective out vec2 st;
 flat out vec4 konst;
@@ -450,6 +456,7 @@ flat out vec4 st_box;
 void main() {
     vcol = col / 255.0;
     vtint = tint;
+    vnrm = nrm;
     konst = kc;
     st_box = box;
     vmode = mode;
@@ -471,6 +478,7 @@ uniform vec3 key;
 uniform int linear_filter;
 uniform int edge;      // how the chroma key's soft edge is applied (see `flush`)
 uniform int gmode;     // the depth attachment: 0 not written, 1 depth, 2/3 mask (blended/additive)
+uniform int albedo;    // debug views of solid 3D primitives: 1 texture alone, 2 vertex colour alone
 in vec4 vcol;
 noperspective in float vinvz;
 noperspective in vec2 st;
@@ -478,6 +486,7 @@ flat in vec4 konst;    // the constant colour
 flat in uvec4 vmode;   // combine units and texture, packed by `add`
 flat in vec4 st_box;   // the primitive's texture rectangle
 flat in vec3 vtint;    // lit smoke: the light reaching it (1 elsewhere)
+noperspective in vec3 vnrm; // view space: the terrain's smooth normal (Gouraud, length 1), a model face's (length 2); 0 none
 layout(location = 0) out vec4 color;
 layout(location = 1) out vec4 gbuf;
 
@@ -596,14 +605,21 @@ void main() {
     tex_size = ivec2(vmode.w & 0xffffu, vmode.w >> 16);
     float cover = 1.0;
     vec4 t = use_tex != 0 ? sample_tex(cover) : vec4(1.0);
+    vec4 vc = vcol;
+    if (albedo == 1 && gmode == 1) {
+        // the surface's own colour: textured ones the texture alone, the others the vertex
+        // colour with the game's mean light (~0.7) taken out
+        vc.rgb = use_tex != 0 ? vec3(1.0) : min(vc.rgb / 0.7, vec3(1.0));
+    }
+    if (albedo == 2 && gmode == 1) t.rgb = vec3(1.0);
     // alpha first: colour factors may use it
-    float a_local = ac.z == 0 ? vcol.a : konst.a;
-    float a_other = ac.w == 0 ? vcol.a : ac.w == 1 ? t.a : konst.a;
+    float a_local = ac.z == 0 ? vc.a : konst.a;
+    float a_other = ac.w == 0 ? vc.a : ac.w == 1 ? t.a : konst.a;
     float af = factor3(ac.y, vec3(a_local), a_local, a_other, t.a).x;
     float a = clamp(combine3(ac.x, vec3(af), vec3(a_local), a_local, vec3(a_other)).x, 0.0, 1.0);
     if (ac_inv != 0) a = 1.0 - a;
-    vec3 c_local = cc.z == 0 ? vcol.rgb : konst.rgb;
-    vec3 c_other = cc.w == 0 ? vcol.rgb : cc.w == 1 ? t.rgb : konst.rgb;
+    vec3 c_local = cc.z == 0 ? vc.rgb : konst.rgb;
+    vec3 c_other = cc.w == 0 ? vc.rgb : cc.w == 1 ? t.rgb : konst.rgb;
     // the chroma key compares the colour unit's "other" input
     if (cc.w != 1 && keyed(c_other)) discard;
     if (cc.w != 1) cover = 1.0;
@@ -622,13 +638,23 @@ void main() {
     if (edge == 3) c *= cover;
     if (cover <= 0.0) discard;
     color = vec4(c * vtint, a);
-    if (gmode == 1) gbuf = vec4(vinvz > 0.0 ? 1.0 / vinvz : 0.0, 0.0, 0.0, step(0.5, a));
+    // the normal octahedron encoded into b, a (9: none)
+    vec2 on = vec2(9.0);
+    if (dot(vnrm, vnrm) > 1e-4) {
+        vec3 nn = normalize(vnrm);
+        nn /= abs(nn.x) + abs(nn.y) + abs(nn.z);
+        on = nn.z >= 0.0 ? nn.xy : (1.0 - abs(nn.yx)) * vec2(nn.x >= 0.0 ? 1.0 : -1.0, nn.y >= 0.0 ? 1.0 : -1.0);
+    }
+    // the material in g, negative (the masks of other primitives are positive): 1 terrain, 2 model, 0 not known
+    float n2 = dot(vnrm, vnrm);
+    float mat = n2 > 2.25 ? 2.0 : n2 > 1e-4 ? 1.0 : 0.0;
+    if (gmode == 1) gbuf = vec4(vinvz > 0.0 ? 1.0 / vinvz : 0.0, -mat, on);
     else gbuf = vec4(0.0, clamp(2.0 * (gmode == 3 ? max(c.r, max(c.g, c.b)) : a), 0.0, 1.0), 0.0, 0.0);
 }
 "#;
 
 /// Words per batched vertex.
-pub const VERTEX: usize = 24;
+pub const VERTEX: usize = 27;
 
 /// The shaders' uniforms, looked up once.
 struct Uniforms {
@@ -643,6 +669,7 @@ struct Uniforms {
     linear_filter: Option<glow::UniformLocation>,
     edge: Option<glow::UniformLocation>,
     gmode: Option<glow::UniformLocation>,
+    albedo: Option<glow::UniformLocation>,
 }
 
 impl Uniforms {
@@ -660,6 +687,7 @@ impl Uniforms {
             linear_filter: u("linear_filter"),
             edge: u("edge"),
             gmode: u("gmode"),
+            albedo: u("albedo"),
         }
     }
 }
@@ -877,6 +905,7 @@ impl Glide {
                 heat_sources: Vec::new(),
                 heat: None,
                 sunlight: None,
+                tonemap: None,
 
                 zs: Vec::new(),
             };
@@ -917,7 +946,9 @@ impl Glide {
         for t in [self.color, self.front, self.aux] {
             unsafe {
                 gl.bind_texture(glow::TEXTURE_2D, Some(t));
-                gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, w as i32, h as i32, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(None));
+                // floating point: lights and bloom go above 1.0 (HDR), the tone mapping brings
+                // the 3D picture back into 0..1 (`tonemap.rs`)
+                gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA16F as i32, w as i32, h as i32, 0, glow::RGBA, glow::HALF_FLOAT, glow::PixelUnpackData::Slice(None));
             }
             let f = self.tex_fbo(gl, t);
             unsafe {
@@ -1049,7 +1080,7 @@ impl Glide {
         let rb = unsafe {
             let rb = gl.create_renderbuffer().expect("GL renderbuffer");
             gl.bind_renderbuffer(glow::RENDERBUFFER, Some(rb));
-            gl.renderbuffer_storage_multisample(glow::RENDERBUFFER, samples as i32, glow::RGBA8, self.target.0 as i32, self.target.1 as i32);
+            gl.renderbuffer_storage_multisample(glow::RENDERBUFFER, samples as i32, glow::RGBA16F, self.target.0 as i32, self.target.1 as i32);
             rb
         };
         self.ms = Some((rb, samples));
@@ -1077,14 +1108,14 @@ impl Glide {
             let tex = gl.create_texture().expect("GL texture");
             if let Some(n) = samples {
                 gl.bind_texture(glow::TEXTURE_2D_MULTISAMPLE, Some(tex));
-                gl.tex_image_2d_multisample(glow::TEXTURE_2D_MULTISAMPLE, n as i32, glow::RG32F as i32, w, h, true);
+                gl.tex_image_2d_multisample(glow::TEXTURE_2D_MULTISAMPLE, n as i32, glow::RGBA32F as i32, w, h, true);
                 gl.bind_texture(glow::TEXTURE_2D_MULTISAMPLE, None);
             } else {
                 gl.bind_texture(glow::TEXTURE_2D, Some(tex));
                 for p in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
                     gl.tex_parameter_i32(glow::TEXTURE_2D, p, glow::NEAREST as i32);
                 }
-                gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RG32F as i32, w, h, 0, glow::RG, glow::FLOAT, glow::PixelUnpackData::Slice(None));
+                gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA32F as i32, w, h, 0, glow::RGBA, glow::FLOAT, glow::PixelUnpackData::Slice(None));
             }
             let zrb = gl.create_renderbuffer().expect("GL renderbuffer");
             gl.bind_renderbuffer(glow::RENDERBUFFER, Some(zrb));
@@ -1207,6 +1238,11 @@ impl Glide {
         let (target, map) = (self.target, self.full_map());
         // the AO and the sun's shadow (`NSTRIKE_GBUFFER=lights`: neither, `=shadows`: no AO)
         let view = super::ao::debug_view();
+        // the surfaces' own colour or the game's vertex colour alone: no passes
+        if matches!(view, 7 | 8) {
+            self.casters.clear();
+            return;
+        }
         let ao = super::ao::enabled() && view != 3 && view != 4;
         let casters = std::mem::take(&mut self.casters);
         let sun = match (super::shadows::enabled() && view != 3, super::ao::sun(), super::ao::camera(target, map)) {
@@ -1218,10 +1254,13 @@ impl Glide {
         };
         self.casters = casters;
         self.casters.clear();
-        if ao || sun.is_some() {
-            self.ssao.get_or_insert_with(|| super::ao::Ssao::new(gl)).run(gl, tex, ms, target, map, out, ao, sun.as_ref());
-        }
+        // the sun's light first: it lights the surfaces' own colour
         self.sunlight.get_or_insert_with(|| super::sunlight::Sunlight::new(gl)).light(gl, tex, ms, target, map, out, sun.as_ref());
+        // with the sunlight on, the shadow takes away the sun's light there, not the AO's share
+        let ao_sun = sun.as_ref().filter(|_| !super::sunlight::takes_shadow() || !matches!(view, 0 | 5 | 6));
+        if ao || ao_sun.is_some() {
+            self.ssao.get_or_insert_with(|| super::ao::Ssao::new(gl)).run(gl, tex, ms, target, map, out, ao, ao_sun);
+        }
         if let (true, Some(cam)) = (super::lights::enabled(), super::ao::camera(target, map)) {
             let merged = super::lights::merge(&lights);
             self.lighting.get_or_insert_with(|| super::lights::Lighting::new(gl)).run(gl, tex, ms, target, cam, out, &merged);
@@ -1231,12 +1270,13 @@ impl Glide {
             let clip = [0, 0, target.0 as i32, target.1 as i32];
             self.heat.get_or_insert_with(|| super::heat::Heat::new(gl)).run(gl, tex, ms, target, out, clip, focal, &heat_sources);
         }
-        if let Some(s) = self.sunlight.as_mut() {
-            s.grade(gl, tex, ms, target, map, out);
-        }
         if super::bloom::enabled() {
             let clip = [0, 0, target.0 as i32, target.1 as i32];
             self.bloom.get_or_insert_with(|| super::bloom::Bloom::new(gl)).run(gl, tex, ms, target, out, clip);
+        }
+        // last: the 3D picture back into 0..1 (the HUD follows unmapped)
+        if super::tonemap::curve() != crate::settings::Tonemap::Off && matches!(view, 0 | 5) {
+            self.tonemap.get_or_insert_with(|| super::tonemap::Pass::new(gl)).run(gl, target, out, super::tonemap::curve());
         }
     }
 
@@ -1609,6 +1649,12 @@ impl Glide {
                 false => 0,
             };
             gl.uniform_1_i32(u.gmode.as_ref(), gmode);
+            gl.uniform_1_i32(u.albedo.as_ref(), match super::ao::debug_view() {
+                7 => 1,
+                8 => 2,
+                _ if super::sunlight::albedo() => 1,
+                _ => 0,
+            });
             // the depth buffer: primitives with depth tested; solid ones write it, the others
             // (blended, darkening) are drawn a little nearer (lying on the ground: no flicker)
             let ztest = depth && self.batch_z && super::zbuffer::enabled();
@@ -1640,7 +1686,11 @@ impl Glide {
                 }
             }
             match gmode {
-                1 => gl.color_mask_draw_buffer(1, true, true, false, false),
+                // written whole (not blended: its alpha is the normal's)
+                1 => {
+                    gl.color_mask_draw_buffer(1, true, true, true, true);
+                    gl.disable_draw_buffer(glow::BLEND, 1);
+                }
                 2 | 3 => {
                     gl.color_mask_draw_buffer(1, false, true, false, false);
                     gl.disable_draw_buffer(glow::BLEND, 1);
@@ -1781,6 +1831,36 @@ impl Glide {
         }
         let start = self.batch.len();
         let tint = tint.map(f32::to_bits);
+        // the terrain's smooth normals (Gouraud, `ao::normal_at`): at every corner, else none
+        let mut nrm = [[0.0f32; 3]; 4];
+        if self.gbuf && self.own_z.is_none() && n >= 3 && super::sunlight::enabled() {
+            let found: Option<Vec<[f32; 3]>> = (0..n).map(|k| super::ao::normal_at(xy(k).0, xy(k).1)).collect();
+            if let Some(f) = found {
+                nrm[..n].copy_from_slice(&f);
+            } else if !self.cast_only && z[..n].iter().all(|&d| d > 0.0)
+                && let Some(v) = super::ao::view()
+            {
+                // a model's face: its own normal from its corners (the depth's from neighbouring
+                // pixels took other objects' and the ground's at thin leaves and edges: dark
+                // patches of one object seemed to shine through another)
+                let p = |k: usize| {
+                    let (x, y) = xy(k);
+                    [(x - v.centre.0) / v.focal.0 * z[k], -(y - v.centre.1) / v.focal.1 * z[k], z[k]]
+                };
+                let (p0, p1, p2) = (p(0), p(1), p(2));
+                let (a, b) = ([p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]]);
+                let mut c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+                let l = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt();
+                if l > 0.0 {
+                    c = c.map(|e| e / l);
+                    if c[0] * p0[0] + c[1] * p0[1] + c[2] * p0[2] > 0.0 {
+                        c = c.map(|e| -e);
+                    }
+                    // length 2: a model's (the light pass tells it from the terrain by it)
+                    nrm[..n].fill(c.map(|e| 2.0 * e));
+                }
+            }
+        }
         let vertex = |k: usize, (x, y): (f32, f32), z: f32| {
             let mut a = [0u32; VERTEX];
             a[..8].copy_from_slice(&corner[k]);
@@ -1790,7 +1870,8 @@ impl Glide {
             a[12..16].copy_from_slice(&mode);
             a[16..20].copy_from_slice(&b);
             a[20] = z.to_bits();
-            a[21..].copy_from_slice(&tint);
+            a[21..24].copy_from_slice(&tint);
+            a[24..27].copy_from_slice(&nrm[k].map(f32::to_bits));
             a
         };
         let batch = &mut self.batch;
@@ -2116,6 +2197,9 @@ fn sst_win_close(_: &mut Cpu) -> u32 {
             h.delete(gl);
         }
         if let Some(mut s) = g.sunlight.take() {
+            s.delete(gl);
+        }
+        if let Some(mut s) = g.tonemap.take() {
             s.delete(gl);
         }
         // this thread's own objects (other threads' cannot be deleted here)

@@ -190,7 +190,7 @@ impl Bloom {
                 gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(t), 0);
                 (t, f)
             };
-            let (t, f) = make(target.0 as i32, target.1 as i32, glow::RGBA8, glow::UNSIGNED_BYTE);
+            let (t, f) = make(target.0 as i32, target.1 as i32, glow::RGBA16F, glow::HALF_FLOAT);
             let mut levels = Vec::new();
             let (mut w, mut h) = (target.0 as i32, target.1 as i32);
             for _ in 0..=LEVELS {

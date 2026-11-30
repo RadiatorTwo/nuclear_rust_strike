@@ -511,30 +511,67 @@ Left out: FCop's dialogs (`dialog/`), gamepads, cheats, recording, display setti
   projection (`ao::view`). The terrain projection's float matrix is it / 8192 (`[0x4f3a9c]`,
   terrain points in half units): taken first, the particles were half as deep and in front of
   everything. Setting `particles` (Effects page, `NSTRIKE_PARTICLES`), `NSTRIKE_PARTICLE_LOG=1`.
-- `src/platform/sunlight.rs` (new, 2026-11-28): lighting. The game lights its models by the sun
-  but not the terrain. Its height map (Heights_GetTerrainHeight_ 0x45c24c: bytes at `[0x522eb0]`,
-  rows of `[0x51f07c] + 1`, `[0x51f070] + 1` rows, a point every 256 units in x and z, height
-  (byte & 0x7f) * 32, bit 0x80 water) is a texture (RG8, compared every 30 pictures). A pixel's
-  world place from its depth and `ao::view` (rot rows, cam; view y up = camera y down): terrain
-  where it lies on the map (tolerance grows with the slope), water where the map says so. Pass
-  `light` after the AO (multiplied): on terrain the sun's angle to the slope (steepened up to 4
-  times by the strength: the height map is gentle, 100% hardly showed) against flat ground
-  (sun `[0x503f28]`), everywhere warm sun / cool shade (shadow map lookup). Pass `grade` after
-  the heat shimmer, before the bloom (copy): a glint on the water (made-up waves), haze by depth
-  (from 0.85 times the ground's depth at the picture's middle to its top edge's, rays met with the height map; the
-  depth of the middle pixel flickered: the rotor turns over it; 0.9-1.8 times it hardly showed: the
-  camera is narrow, the top edge only ~1.2 times as far; at most 0.7), the water's waves lit by the
-  sun, contrast, saturation. F10 Lighting
-  page (a switch `Row::LightOn` and a strength `Row::Light` each), settings `sun_light`, `sun_tint`, `water_glint`, `haze`,
-  `contrast`, `saturation` in percent and `*_on` switches (`NSTRIKE_SUN`, `_SUN_TINT`, `_GLINT`, `_HAZE`,
-  `_CONTRAST`, `_SATURATION`: these switch on too; `NSTRIKE_SUN_AMBIENT`; `NSTRIKE_SUN_LOG=1` logs
-  camera, haze depth, switches every 2 s); `NSTRIKE_GBUFFER=sun`: red terrain, blue
-  water, green half the slope factor.
+- `src/platform/sunlight.rs` (new, 2026-11-28; PBR since 2026-11-30, see below): lighting. The
+  game lights its models by the sun but not the terrain. Its height map
+  (Heights_GetTerrainHeight_ 0x45c24c: bytes at `[0x522eb0]`, rows of `[0x51f07c] + 1`,
+  `[0x51f070] + 1` rows, a point every 256 units in x and z, height (byte & 0x7f) * 32, bit 0x80
+  water) is a texture (RG8, compared every 30 pictures). A pixel's world place from its depth and
+  `ao::view` (rot rows, cam; view y up = camera y down): terrain where it lies on the map
+  (tolerance grows with the slope), water where the map says so (the primitive's material
+  first, see PBR lighting). One pass `light`, before the AO. The sun's shadow takes away the
+  sun's light only (`sunlight::takes_shadow`: the AO pass then leaves the shadow out). F10
+  Lighting page (a switch `Row::LightOn` and a strength `Row::Light` each): settings
+  `sun_light`, `sun_tint` in percent and `*_on` switches (`NSTRIKE_SUN`, `NSTRIKE_SUN_TINT`:
+  these switch on too; `NSTRIKE_SUN_AMBIENT`); `NSTRIKE_GBUFFER=sun`: red terrain, blue water,
+  green half the light against the albedo. Removed 2026-11-30 (the old renderer's light over
+  the finished picture): the grade pass (water glint with made-up waves, haze by depth,
+  contrast, saturation; their keys in old nstrike.toml files are ignored), the textures'
+  relief from their brightness, the terrain's steepened slopes. Dynamic lights: with HDR the
+  screen burnt out white at higher strengths: STRENGTH 1.0, ADDED 0.06, the light softly
+  limited to 1 (`sum / (1 + sum)`).
+- Gouraud terrain (2026-11-29): the terrain projection (0x4b96c0) gets the whole visible
+  terrain as one list (~1600 points, a grid 512 apart in x and z in half units, rows of
+  varying length, water points swaying). `ao::terrain_normals` finds each point's grid
+  neighbours (`(x/512, z/512)` rounded), its normal by central differences, turned into view
+  space (y up) by the projection's matrix (eax) and facing the camera, kept by screen position
+  (`Frame::normals`). `Glide::add` gives a primitive's corners these normals when all have
+  one (vertex words 24..27, attribute 8; `VERTEX` 27), interpolated (noperspective) and
+  written octahedron-encoded into the depth attachment's b, a (now RGBA32F; 9 none);
+  `sunlight`'s `GN` reads them for terrain (else the depth's normal). Models' primitives
+  (no terrain normals, depth at every corner) get their face's own normal from their corners
+  (view space via `ao::view`), flat: the depth's normal from neighbouring pixels took other
+  objects' and the ground's at thin leaves and edges (dark patches seemed to shine through).
+  The light pass writes the picture whole, no multiply blend.
+- `src/platform/tonemap.rs` (new, 2026-11-29, future_rust_cop's): HDR. The Glide target
+  (color/front/aux, the MSAA renderbuffer) and the passes' copies are RGBA16F; the last pass
+  of `post_3d` maps the 3D picture into 0..1 before the HUD (Off, Soft, AgX, ACES with
+  exposure 0.8). Setting `tonemap` (F10 Lighting page, default aces, `NSTRIKE_TONEMAP`),
+  `NSTRIKE_EXPOSURE`.
 - `src/platform/stats.rs` (new, 2026-11-28, recomp_kit's): the frame rate display: fps, mean,
   longest and 99% frame time, a frame time graph (4 s, 0-20 ms), drawn by `gl::paint` in the
   window's top left corner after the screenshot (`Look::stats`); pictures counted in
   `window::show_texture` and 2D frames. Setting `show_fps` (Display page, F12 `menu::KEY_FPS`,
   not passed to the game; `NSTRIKE_STATS`; on with `NSTRIKE_SAMPLE=1`, whose log names it).
+- Albedo test (2026-11-30): `NSTRIKE_GBUFFER=albedo` draws the solid 3D primitives (gmode 1)
+  with the texture alone (vertex colour white; untextured ones the vertex colour's hue at full
+  brightness), `=vcol` the vertex colour alone; both skip all passes. Seen in mission 1: the
+  terrain's and the water's vertex colour is white (the game does not light them; the
+  textures carry painted shading), models' (helicopter, palms) is a grey per face (the game's
+  sun lighting, no hue): the texture alone is a clean albedo for both.
+- PBR lighting (2026-11-30, replaces the factor over the game's picture): while the sunlight's
+  light pass will run (`sunlight::albedo`: sun or tint on, mission, debug view 0/5), the solid
+  3D primitives draw their albedo (`glide` FS uniform `albedo` 1: textured ones without the
+  vertex colour, untextured ones the vertex colour / 0.7, the game's mean light). `LIGHT_FS`
+  lights it: the sun (GGX specular, Lambert diffuse, shadow) and a hemispheric sky (`AMBIENT`
+  0.3 of the sun; a little ground colour from below), roughness terrain 0.9, models 0.5,
+  water 0.08 with Fresnel's sky reflection; normalised so flat ground in the sun is 1.1 times
+  its albedo; gamma encoded out. `sun_light` scales the sun (0: half, 100: whole).
+  The depth attachment: r depth, g the material for solid primitives (negative: -1 terrain,
+  -2 model, 0 not known; `sunlight`'s `material`: a model is neither terrain nor water, the
+  height map alone made a helicopter low over the water water), b, a the normal; written
+  unblended for gmode 1 (its alpha was the normal's y since the Gouraud terrain: blended
+  primitives mixed the ground's depth and normal in, models looked transparent). A model
+  face's normal is given with length 2 (`Glide::add`), the terrain's with length 1.
 - `src/platform/zbuffer.rs` (new): a depth buffer for the 3D picture (the game's ordering
   table sorts with mistakes: triangles behind others came out in front). A DEPTH_COMPONENT32F
   renderbuffer in `Gdepth` beside the depth attachment (same samples, attached and cleared
@@ -550,7 +587,9 @@ Left out: FCop's dialogs (`dialog/`), gamepads, cheats, recording, display setti
   every import, else those whose name contains the value: `NSTRIKE_TRACE_API=glide2x`),
   `NSTRIKE_PROF`, `NSTRIKE_SAMPLE`, `NSTRIKE_DUMP`, `NSTRIKE_FPS`, `NSTRIKE_FRAMERATE`, `NSTRIKE_WATCH`, `NSTRIKE_COUNT`, `NSTRIKE_TRACE_REG`, `NSTRIKE_SHOT`
   (`{t}` in the name: a picture every 0.5 s), `NSTRIKE_INPUT` (`move@x,y` also moves
-  DirectInput's mouse; with it set the window does not catch the mouse or take the foreground), `NSTRIKE_WINDOW`.
+  DirectInput's mouse; with it set the window does not catch the mouse or take the foreground), `NSTRIKE_BACKGROUND`
+  (the window opens inactive, as with NSTRIKE_INPUT: `with_active(false)`, no focus_window, on
+  a monitor other than the primary one if there is one; as recomp_kit's), `NSTRIKE_WINDOW`.
 
 ## Commands
 

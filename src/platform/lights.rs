@@ -153,9 +153,9 @@ pub fn log_source(colour: [f32; 3]) {
 /// The most lights applied to a picture.
 const MAX: usize = 32;
 /// The picture times 1 + this much of the light.
-const STRENGTH: f32 = 1.6;
+const STRENGTH: f32 = 1.0;
 /// And plus this much of it, as if every surface were at least this bright.
-const ADDED: f32 = 0.12;
+const ADDED: f32 = 0.06;
 /// A light's reach: this many times its size, within the bounds (object units; a tree ~700).
 const REACH: f32 = 4.0;
 const REACH_MIN: f32 = 300.0;
@@ -309,9 +309,9 @@ void main() {
             sum += lcol[i] * a * (0.2 + 0.8 * ndl);
         }
         sum *= strength * (1.0 - clamp(g.g, 0.0, 1.0));
-        // above 1 softly limited (at most 2: the picture at most 3 times as bright)
-        vec3 e = max(sum - 1.0, 0.0);
-        sum = min(sum, 1.0) + e / (1.0 + e);
+        // softly limited to at most 1 (the picture at most twice as bright: HDR keeps it, the
+        // whole screen burnt out white with more)
+        sum = sum / (1.0 + sum);
     }
     o = vec4(sum * added, 1.0);
 }

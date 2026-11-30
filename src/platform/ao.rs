@@ -138,6 +138,11 @@ struct Frame {
     /// where the next point of a cell goes while sorting (kept: no allocation per picture)
     cell_next: Vec<u32>,
     cells_made: bool,
+    /// the terrain's smooth normals (Gouraud) by screen position, view space (y up, as the
+    /// shaders' `P`), facing the camera
+    normals: KeyMap<[f32; 3]>,
+    /// the terrain list's grid: (column, row) -> index (kept: no allocation per picture)
+    grid: KeyMap<u32>,
 }
 
 /// `depth_near`'s cells: 32 pixels (in 1/8 pixels).
@@ -287,7 +292,11 @@ fn project(c: &mut Cpu, addr: u32) {
             centre: (f(v + 8) / d + ox, f(v + 0xc) / d + oy),
         });
     }
+    let (src, mat) = (c.r[crate::rt::EDX], c.r[crate::rt::EAX]);
     super::projection::run(c, addr, addr == PROJECT_MODEL);
+    if addr == PROJECT_TERRAIN && super::sunlight::enabled() {
+        terrain_normals(src, mat, out, n);
+    }
     if depth_log() {
         dlog_add(if addr == PROJECT_TERRAIN { 0 } else { 1 }, 1);
         dlog_add(2, n.min(0x10000) as u64);
@@ -318,7 +327,73 @@ pub fn clear() {
     FRAME.with_borrow_mut(|f| {
         f.points.clear();
         f.cells_made = false;
+        f.normals.clear();
     });
+}
+
+/// The terrain's smooth normals (Gouraud). The game projects the whole visible terrain as one
+/// list: a grid of points 512 apart in x and z (half units, rows of varying length: the view's
+/// trapezoid; water points sway a little), y the height. A point's normal comes from its
+/// neighbours' heights (central differences, one-sided at the edge), turned into view space by
+/// the projection's matrix (eax: 3 x 3 floats, cx = x m0 + y m3 + z m6, ...), and kept by the
+/// point's screen position for the renderer (`normal_at`).
+fn terrain_normals(src: u32, mat: u32, out: u32, n: u32) {
+    let m = super::mem();
+    let mf = |i: u32| f32::from_bits(m.rd32(mat + 4 * i));
+    let mm: [f32; 12] = std::array::from_fn(|i| mf(i as u32));
+    let n = n.min(0x10000);
+    let pt = |k: u32| [0, 2, 4].map(|o| m.rd16(src + 6 * k + o) as i16 as f32);
+    let cell = |p: [f32; 3]| ((p[0] / 512.0).round() as i32, (p[2] / 512.0).round() as i32);
+    let gk = |(i, j): (i32, i32)| i as u16 as u32 | (j as u16 as u32) << 16;
+    FRAME.with_borrow_mut(|f| {
+        let Frame { normals, grid, .. } = f;
+        grid.clear();
+        for k in 0..n {
+            grid.insert(gk(cell(pt(k))), k);
+        }
+        for k in 0..n {
+            let p = pt(k);
+            let (i, j) = cell(p);
+            let at = |di: i32, dj: i32| grid.get(&gk((i + di, j + dj))).map(|&q| pt(q));
+            // the slope along x and z: (dy, dx) over the neighbours there
+            let slope = |a: Option<[f32; 3]>, b: Option<[f32; 3]>, axis: usize| -> f32 {
+                let (a, b) = (a.unwrap_or(p), b.unwrap_or(p));
+                let d = b[axis] - a[axis];
+                if d.abs() < 1.0 { 0.0 } else { (b[1] - a[1]) / d }
+            };
+            let sx = slope(at(-1, 0), at(1, 0), 0);
+            let sz = slope(at(0, -1), at(0, 1), 2);
+            let nw = [-sx, 1.0, -sz];
+            // into the camera's space (y down), then the shaders' (y up)
+            let cam = |v: [f32; 3]| [v[0] * mm[0] + v[1] * mm[3] + v[2] * mm[6], v[0] * mm[1] + v[1] * mm[4] + v[2] * mm[7], v[0] * mm[2] + v[1] * mm[5] + v[2] * mm[8]];
+            let c = cam(nw);
+            let pc = cam(p);
+            let pc = [pc[0] + mm[9], pc[1] + mm[10], pc[2] + mm[11]];
+            let mut v = [c[0], -c[1], c[2]];
+            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            if !(l > 0.0) {
+                continue;
+            }
+            v = v.map(|e| e / l);
+            // facing the camera (the position in the shaders' space: y flipped too)
+            if v[0] * pc[0] - v[1] * pc[1] + v[2] * pc[2] > 0.0 {
+                v = v.map(|e| -e);
+            }
+            let r = out + 8 * k;
+            normals.insert(key(m.rd16(r) as i16, m.rd16(r + 2) as i16), v);
+        }
+    });
+}
+
+/// The terrain's smooth normal at a vertex (x, y in pixels of the game's resolution), as
+/// `depths` finds the depth.
+pub fn normal_at(x: f32, y: f32) -> Option<[f32; 3]> {
+    let m = super::mem();
+    let (ox, oy) = (m.rd32(DRAW_OFFSET) as i32, m.rd32(DRAW_OFFSET + 4) as i32);
+    let s = 8.0 * scale();
+    let r = |v: f32| (v + 0.5f32.copysign(v)) as i32;
+    let (x, y) = (r(x * s) - ox, r(y * s) - oy);
+    FRAME.with_borrow(|f| f.normals.get(&key(x as i16, y as i16)).copied())
 }
 
 /// The z of the projected point nearest to (x, y) (pixels of the game's resolution) within
@@ -453,7 +528,8 @@ pub fn depth_wanted() -> bool {
 }
 
 /// `NSTRIKE_GBUFFER`: 0 the picture, 1 the depth, 2 the AO alone, 3 the lights alone, 4 the
-/// shadows alone, 5 the bloom alone, 6 the sunlight's terrain, water and factor.
+/// shadows alone, 5 the bloom alone, 6 the sunlight's terrain, water and factor, 7 the solid
+/// 3D surfaces' own colour (texture without the vertex colour), 8 the vertex colour alone.
 pub fn debug_view() -> i32 {
     static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
     *V.get_or_init(|| match std::env::var("NSTRIKE_GBUFFER").as_deref() {
@@ -463,6 +539,8 @@ pub fn debug_view() -> i32 {
         Ok("shadows") => 4,
         Ok("bloom") => 5,
         Ok("sun") => 6,
+        Ok("albedo") => 7,
+        Ok("vcol") => 8,
         _ => 0,
     })
 }
