@@ -539,6 +539,39 @@ vec4 sample_mip(out float cover) {
     return c.a > 0.0 ? vec4(c.rgb / c.a, a.r / c.a) : vec4(0.0);
 }
 
+// a texel anywhere in the texture (the atlas's gutters beside a tile's rectangle too)
+vec3 raw(ivec2 p) {
+    ivec2 s = tex_size;
+    p = ivec2(((p.x % s.x) + s.x) % s.x, ((p.y % s.y) + s.y) % s.y);
+    return texelFetch(tex, ivec3(p, layer), 0).rgb;
+}
+
+// Terrain tiles (`tone.rs`): each a picture of its own, a little lighter or darker than its
+// neighbours. The atlas keeps a gutter beside each tile's rectangle with the neighbour's edge
+// texels: at each edge half the difference between the neighbour's texels and its own (three
+// along the edge), spread inwards by inverse distance. Neighbours meet in the same tone.
+vec3 seam_offset() {
+    vec2 lo = st_box.xy, hi = st_box.zw;
+    ivec2 l = ivec2(floor(lo + 0.5)), h = ivec2(floor(hi + 0.5)) - 1;
+    if (any(lessThan(h - l, ivec2(2)))) return vec3(0.0);
+    vec2 f = clamp((st - lo) / max(hi - lo, vec2(1.0)), 0.0, 1.0);
+    ivec2 c = clamp(ivec2(floor(st)), l + 1, h - 1);
+    vec3 d[4];
+    for (int e = 0; e < 4; e++) {
+        vec3 sum = vec3(0.0);
+        for (int k = -1; k <= 1; k++) {
+            // left, right: along y; top, bottom: along x
+            ivec2 own = e == 0 ? ivec2(l.x, c.y + k) : e == 1 ? ivec2(h.x, c.y + k) : e == 2 ? ivec2(c.x + k, l.y) : ivec2(c.x + k, h.y);
+            ivec2 out_ = own + (e == 0 ? ivec2(-1, 0) : e == 1 ? ivec2(1, 0) : e == 2 ? ivec2(0, -1) : ivec2(0, 1));
+            sum += raw(out_) - raw(own);
+        }
+        d[e] = sum / 6.0;
+    }
+    vec4 dist = vec4(f.x, 1.0 - f.x, f.y, 1.0 - f.y) + 0.03;
+    vec4 w = 1.0 / (dist * dist);
+    return (d[0] * w.x + d[1] * w.y + d[2] * w.z + d[3] * w.w) / (w.x + w.y + w.z + w.w);
+}
+
 bool keyed(vec3 c) { return chroma != 0 && all(lessThan(abs(c - key), vec3(0.5 / 255.0))); }
 
 // the texture colour and how much of it is not keyed out
@@ -605,6 +638,7 @@ void main() {
     tex_size = ivec2(vmode.w & 0xffffu, vmode.w >> 16);
     float cover = 1.0;
     vec4 t = use_tex != 0 ? sample_tex(cover) : vec4(1.0);
+    if (use_tex != 0 && (vmode.z & 8u) != 0u) t.rgb = max(t.rgb + seam_offset(), 0.0);
     vec4 vc = vcol;
     if (albedo == 1 && gmode == 1) {
         // the surface's own colour: textured ones the texture alone, the others the vertex
@@ -1745,7 +1779,7 @@ impl Glide {
             tex = self.textures.get(&a).map(|t| (a, false, (t.layer, t.w, t.h)));
         }
         let tex = tex.map(|t| t.2);
-        let mode = [
+        let mut mode = [
             bytes(self.cc),
             bytes(self.ac),
             (self.cc[4] & 1) | (self.ac[4] & 1) << 1 | (tex.is_some() as u32) << 2 | tex.map_or(0, |t| t.0) << 8 | self.alpha_test.0 << 16 | self.alpha_test.1 << 24,
@@ -1830,6 +1864,12 @@ impl Glide {
             self.batch_z = has_z;
         }
         let start = self.batch.len();
+        // the terrain's tiles: their edges matched to their neighbours' tone in the shader (`tone.rs`)
+        if super::tone::enabled() && self.gbuf && self.own_z.is_none() && !self.cast_only && n >= 3 && self.tex.is_some()
+            && (0..n).all(|k| super::ao::terrain_cell(xy(k).0, xy(k).1).is_some())
+        {
+            mode[2] |= 8;
+        }
         let tint = tint.map(f32::to_bits);
         // the terrain's smooth normals (Gouraud, `ao::normal_at`): at every corner, else none
         let mut nrm = [[0.0f32; 3]; 4];

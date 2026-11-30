@@ -4,7 +4,7 @@ use nstrike::settings::{parse, render, FrameRate, Settings};
 fn written_file_reads_back() {
     let all = [
         Settings::default(),
-        Settings { window: Some((1920, 1080)), fullscreen: true, frame_rate: FrameRate::Fps(144), vsync: false, msaa: 8, texture_filter: 0, widescreen: false, ambient_occlusion: false, dynamic_lights: false, shadows: false, shadow_quality: nstrike::settings::ShadowQuality::Ultra, bloom: false, heat_shimmer: false, depth_buffer: false, lit_smoke: false, particles: false, show_fps: true, sun_light: 0, sun_tint: 100, tonemap: nstrike::settings::Tonemap::Agx, sun_light_on: false, sun_tint_on: true, },
+        Settings { window: Some((1920, 1080)), fullscreen: true, frame_rate: FrameRate::Fps(144), vsync: false, msaa: 8, texture_filter: 0, widescreen: false, ambient_occlusion: false, dynamic_lights: false, shadows: false, shadow_quality: nstrike::settings::ShadowQuality::Ultra, bloom: false, heat_shimmer: false, depth_buffer: false, lit_smoke: false, particles: false, terrain_tone: false, show_fps: true, sun_light: 0, sun_tint: 100, tonemap: nstrike::settings::Tonemap::Agx, sun_light_on: false, sun_tint_on: true },
         Settings { frame_rate: FrameRate::Unlimited, ..Settings::default() },
     ];
     for s in all {

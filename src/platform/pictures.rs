@@ -797,10 +797,15 @@ fn shadow_ring(c: &mut Cpu) {
     if r0 > r1 || c0 > c1 {
         return;
     }
+    // after a logic frame's own drawing (not in a picture, which puts it back itself): the
+    // static data drawing changed is put back too (2026-11-30: the ring's drawing, zoomed out,
+    // stayed for the next logic frame; enemies took no hits at times). Copied whole: the
+    // pages written are the pictures' to read (`Memory::written` starts anew when asked).
+    let was = std::mem::replace(&mut state().in_picture, true);
+    let statics = (!was).then(|| read(STATICS.0, (STATICS.1 - STATICS.0) as usize));
     super::wide::zoom_out(RING_ZOOM);
     super::glide::set_ring_zoom(RING_ZOOM);
     super::wide::casting(true);
-    let was = std::mem::replace(&mut state().in_picture, true);
     let flags = m.rd8(OBJ_FLAGS);
     m.wr8(OBJ_FLAGS, flags | 1);
     for r in (r0 - 1).max(0)..=(r1 + 1).min(63) {
@@ -814,6 +819,14 @@ fn shadow_ring(c: &mut Cpu) {
     state().in_picture = was;
     super::wide::casting(false);
     super::wide::apply();
+    if let Some(before) = statics {
+        // SSMem's lists stay as the drawing left them (their records lie elsewhere)
+        let left: Vec<Vec<u8>> = STATICS_LEFT.iter().map(|&(lo, hi)| read(lo, (hi - lo) as usize)).collect();
+        write(STATICS.0, &before);
+        for (&(lo, _), b) in STATICS_LEFT.iter().zip(&left) {
+            write(lo, b);
+        }
+    }
 }
 
 fn draw_list(c: &mut Cpu, mut node: u32) {

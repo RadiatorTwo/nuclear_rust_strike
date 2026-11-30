@@ -323,8 +323,9 @@ Left out: FCop's dialogs (`dialog/`), gamepads, cheats, recording, display setti
   thread, the projection routines (vec3fp16_Project*ListASM_) ~25%.
 - `rt_yield(cpu, loop head)`: `NSTRIKE_WATCH=` logs the last loop head a spinning thread
   yielded at, `NSTRIKE_WATCH=568b14,...` also dwords of guest memory, every 2 s.
-- Fault reports name the nearest compiled function below the host address: a hooked
-  function's original is not in that table, so a fault in it names the function before it.
+- Fault reports name the nearest compiled function below the host address, hooked functions'
+  recompiled originals included ("(the hooked function's original)"; before 2026-11-30 a
+  fault in one named the function before it, often SelectorFromLinearAddress_).
 - Debugging that worked: hooks logging the game's own functions (SSMemAlloc_ ...), and
   write-protecting a guest page (VirtualProtect on `mem().base + a`) to catch the writer.
 - `glide.rs`: future_rust_cop's version d1f9ad0 (before its effects, widescreen, hooks);
@@ -469,7 +470,9 @@ Left out: FCop's dialogs (`dialog/`), gamepads, cheats, recording, display setti
   read by 0x469574/0x469098 under Rndr_TerrainRender_, strides 0x467/0x22 and limit 0x21
   fixed in ~18 functions) fits ~66 tiles at any heading, 16:9 already needs 65: streaks, then
   crashes; a memory of drawn triangles in the world (camera matrix `[0x503f6a]` 3x3 i16 4096,
-  position `[0x503f54]`) lost moving things. Mission 1: shadows ~30% of the frame rate
+  position `[0x503f54]`) lost moving things. After a logic frame (not in a picture) the ring puts the static data back
+  as a picture does (copied whole, SSMem's lists left; 2026-11-30: its zoomed-out drawing
+  stayed for the next logic frame, enemies took no hits at times). Mission 1: shadows ~30% of the frame rate
   (ring ~15%). Setting `shadows` (Effects page, `NSTRIKE_SHADOWS`); `shadow_quality` (Effects page,
   `NSTRIKE_SHADOW_QUALITY=low|mid|high|ultra`, `shadows::look`): map 1024/2048/4096/4096,
   PCF 3x3/5x5/5x5/5x5 taps 1/1.5/1.5/1 texels apart; low looks the shadow up in the AO's
@@ -565,13 +568,27 @@ Left out: FCop's dialogs (`dialog/`), gamepads, cheats, recording, display setti
   lights it: the sun (GGX specular, Lambert diffuse, shadow) and a hemispheric sky (`AMBIENT`
   0.3 of the sun; a little ground colour from below), roughness terrain 0.9, models 0.5,
   water 0.08 with Fresnel's sky reflection; normalised so flat ground in the sun is 1.1 times
-  its albedo; gamma encoded out. `sun_light` scales the sun (0: half, 100: whole).
+  its albedo; bounded 0..16, NaN/infinity replaced (the water's glint passed half floats'
+  range at single pixels, the bloom spread it into a flickering black square; the bloom
+  skips such pixels too); gamma encoded out. `sun_light` mixes between the albedo unlit (0) and lit whole
+  (100), linear (2026-11-30: it scaled the sun 0.5..1, the normalisation took it back: 10% and
+  100% looked alike).
   The depth attachment: r depth, g the material for solid primitives (negative: -1 terrain,
   -2 model, 0 not known; `sunlight`'s `material`: a model is neither terrain nor water, the
   height map alone made a helicopter low over the water water), b, a the normal; written
   unblended for gmode 1 (its alpha was the normal's y since the Gouraud terrain: blended
   primitives mixed the ground's depth and normal in, models looked transparent). A model
   face's normal is given with length 2 (`Glide::add`), the terrain's with length 1.
+- `src/platform/tone.rs` (new, 2026-11-30): terrain tone matching (the chequerboard). The
+  terrain is a quad per grid cell (512 half units), its texture 16 x 16 texels in a 256 x 256
+  atlas page (0x170000 in mission 1), tiles at a stride of 18: a gutter texel each side with
+  the map neighbour's edge texel (for filtering; seen by dumping the page). Each tile is a
+  picture of its own from the tile set with its own tone. `ao` keeps the projected terrain
+  grid point per screen position (`ao::terrain_cell`); a primitive whose corners all are one
+  gets flag 8 in its mode; the shader's `seam_offset` adds at each edge half the difference
+  between the gutter's texels and the tile's own (3 along the edge), spread inwards by
+  inverse distance. Tried first: tile means matched to their corners' mean (content differs:
+  panels with gradients). Setting `terrain_tone` (Effects page, `NSTRIKE_TERRAIN_TONE`).
 - `src/platform/zbuffer.rs` (new): a depth buffer for the 3D picture (the game's ordering
   table sorts with mistakes: triangles behind others came out in front). A DEPTH_COMPONENT32F
   renderbuffer in `Gdepth` beside the depth attachment (same samples, attached and cleared

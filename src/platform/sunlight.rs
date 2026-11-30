@@ -251,7 +251,7 @@ void ground(vec3 w, out float terrain, out float water, out vec3 n) {
 
 const LIGHT_FS: &str = r#"
 uniform sampler2D picture; // the picture before this pass (and before the AO)
-uniform float sun_k;       // the sun's light against the sky's, 0..1
+uniform float sun_k;       // the lighting's strength: 0 the surfaces' own colour, 1 lit whole
 uniform float tint_k;      // warm sun, cool sky, 0..1
 uniform float ambient;     // the sky's share of the light on flat ground in the sun
 uniform int use_sun;       // the shadow map
@@ -304,9 +304,9 @@ void main() {
     float up = dot(nb, upv);
     float lit = 1.0;
     if (use_sun != 0) lit = 1.0 - shadow(p, nv);
-    // the light: the sun (warm, its strength by sun_k) and the sky from above (cool; a little
+    // the light: the sun (warm) and the sky from above (cool; a little
     // of the ground's colour from below)
-    vec3 sunc = mix(vec3(1.0), vec3(1.0, 0.92, 0.78), tint_k) * (0.5 + 0.5 * sun_k);
+    vec3 sunc = mix(vec3(1.0), vec3(1.0, 0.92, 0.78), tint_k);
     vec3 skyc = mix(vec3(1.0), vec3(0.62, 0.78, 1.12), tint_k) * ambient;
     vec3 groundc = mix(vec3(1.0), vec3(0.55, 0.5, 0.4), tint_k) * ambient * 0.35;
     vec3 hemi = mix(groundc, skyc, 0.5 + 0.5 * clamp(up, -1.0, 1.0));
@@ -321,8 +321,14 @@ void main() {
     vec3 lin = direct + sky;
     // flat ground in the sun as bright as the game drew it (a little brighter)
     float flat_ = max(to_sun.y, 0.1);
-    float norm = 1.1 / ((0.5 + 0.5 * sun_k) * flat_ + ambient);
-    lin *= norm;
+    lin *= 1.1 / (flat_ + ambient);
+    // the strength: between the surfaces' own colour (unlit) and the lit one, evenly (the
+    // sun's share alone hardly showed: the normalisation took most of it back)
+    lin = mix(alb, lin, sun_k);
+    // bounded: the water's glint (roughness 0.08) reached beyond half floats' range at single
+    // pixels; infinity turned NaN in later passes and the bloom spread it into a black square
+    if (any(isnan(lin)) || any(isinf(lin))) lin = alb;
+    lin = clamp(lin, 0.0, 16.0);
     if (show != 0) { o = vec4(0.3 * terrain, 0.5 * dot(lin / max(alb, 1e-3), vec3(0.333)), 0.3 * water, 1.0); return; }
     o = vec4(pow(lin, vec3(1.0 / 2.2)), 1.0);
 }

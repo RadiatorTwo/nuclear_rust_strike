@@ -14,6 +14,7 @@ pub mod heat;
 pub mod sunlight;
 pub mod tonemap;
 pub mod particles;
+pub mod tone;
 pub mod zbuffer;
 pub mod shadows;
 pub mod stats;
@@ -747,11 +748,16 @@ fn report_fault(kind: &str, a: usize, pc: usize) {
     let base = mem().base as usize;
     if a >= base && a - base < rt::GUEST_SPAN {
         // the recompiled function the host code belongs to: the nearest start below it
-        let func = rt::DISPATCH.get().and_then(|d| d.table.iter().filter(|e| e.1 <= pc).max_by_key(|e| e.1).map(|e| e.0));
+        // (a hooked function's recompiled original counts too: it is not in the table)
+        let func = rt::DISPATCH.get().and_then(|d| {
+            let plain = d.table.iter().filter(|e| e.1 <= pc).map(|e| (e.1, e.0, false));
+            let originals = d.hooks.iter().filter(|h| h.2 <= pc).map(|h| (h.2, h.0, true));
+            plain.chain(originals).max_by_key(|e| e.0).map(|e| (e.1, e.2))
+        });
         log!(
             "fatal: guest memory {kind} at {:#x} in the function at {} (last import call returned to {:#x})",
             a - base,
-            func.map_or("?".into(), crate::image::named),
+            func.map_or("?".into(), |(f, original)| format!("{}{}", crate::image::named(f), if original { " (the hooked function's original)" } else { "" })),
             LAST_CALL.load(std::sync::atomic::Ordering::Relaxed)
         );
     } else {
@@ -1002,6 +1008,7 @@ pub fn run_game(img: &Image, game_dir: PathBuf) -> u32 {
     sunlight::init();
     tonemap::init();
     particles::init();
+    tone::init();
     zbuffer::init();
     m.map(TIB, TIB + 0x1000);
     m.map(STACK_LO, STACK_HI);

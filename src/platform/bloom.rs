@@ -71,6 +71,8 @@ void main() {
     for (int i = 0; i < 4; i++) {
         ivec2 p = q + ivec2(i & 1, i >> 1);
         vec3 c = texelFetch(picture, clamp(p, ivec2(0), size - 1), 0).rgb;
+        // a broken pixel (NaN, infinity) would spread over the levels as a black square
+        if (any(isnan(c)) || any(isinf(c))) continue;
         vec2 g = G(p);
         // only the 3D world: depth or an effect's mask (menus, loading pictures and the HUD
         // write neither; their pictures stay over frames and the glow piled up on them)

@@ -89,6 +89,7 @@ enum Row {
     Bloom,
     Heat,
     Particles,
+    TerrainTone,
     Depth,
     Tonemap,
     /// a lighting effect's switch and strength (`sunlight::Knob`)
@@ -101,7 +102,7 @@ enum Row {
 }
 
 const DISPLAY: &[Row] = &[Row::Fullscreen, Row::Window, Row::FrameRate, Row::Vsync, Row::Msaa, Row::Filter, Row::Wide, Row::ShowFps, Row::Close];
-const EFFECTS: &[Row] = &[Row::Depth, Row::Ao, Row::Lights, Row::LitSmoke, Row::Shadows, Row::ShadowQuality, Row::Bloom, Row::Heat, Row::Particles, Row::Close];
+const EFFECTS: &[Row] = &[Row::Depth, Row::Ao, Row::Lights, Row::LitSmoke, Row::Shadows, Row::ShadowQuality, Row::Bloom, Row::Heat, Row::Particles, Row::TerrainTone, Row::Close];
 const LIGHTING: &[Row] = {
     use super::sunlight::Knob;
     &[
@@ -208,6 +209,7 @@ impl Menu {
             Row::Bloom => (vec!["Off".into(), "On".into()], s.bloom as usize),
             Row::Heat => (vec!["Off".into(), "On".into()], s.heat_shimmer as usize),
             Row::Particles => (vec!["Off".into(), "On".into()], s.particles as usize),
+            Row::TerrainTone => (vec!["Off".into(), "On".into()], s.terrain_tone as usize),
             Row::Depth => (vec!["Off".into(), "On".into()], s.depth_buffer as usize),
             Row::Tonemap => {
                 let all = settings::Tonemap::ALL;
@@ -255,6 +257,7 @@ impl Menu {
             Row::Bloom => super::bloom::set_enabled(k == 1),
             Row::Heat => super::heat::set_enabled(k == 1),
             Row::Particles => super::particles::set_enabled(k == 1),
+            Row::TerrainTone => super::tone::set_enabled(k == 1),
             Row::Depth => super::zbuffer::set_enabled(k == 1),
             Row::Tonemap => super::tonemap::set_curve(settings::Tonemap::ALL[k]),
             Row::LightOn(l) => l.set_on(k == 1),
@@ -460,6 +463,7 @@ impl Menu {
                 Row::Bloom => "Bloom",
                 Row::Heat => "Heat shimmer",
                 Row::Particles => "Particles",
+                Row::TerrainTone => "Terrain tone",
                 Row::Depth => "Depth buffer",
                 Row::Tonemap => "Tone mapping (HDR)",
                 Row::Light(_) => "   Strength",
@@ -497,10 +501,11 @@ impl Menu {
             Row::Bloom => "A soft glow around fire and explosions",
             Row::Heat => "The air wavers above fire and explosions",
             Row::Particles => "Sparks and debris fly from explosions",
+            Row::TerrainTone => "Ground tiles meet in the same tone: no chequerboard",
             Row::Depth => "Fixes triangles drawn in front of nearer ones",
             Row::Light(_) => "How strong, when on",
             Row::LightOn(k) => match k {
-                super::sunlight::Knob::Sun => "Sun and sky light the scene; strength: the sun's share",
+                super::sunlight::Knob::Sun => "Sun and sky light the scene; strength: 0% unlit, 100% full",
                 super::sunlight::Knob::Tint => "Warm where the sun shines, cool in the shade",
             },
             Row::Bind(_) if self.capture.is_some() => "Press a pad control to add it (again: remove); a key gives up",

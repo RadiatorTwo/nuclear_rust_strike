@@ -141,6 +141,9 @@ struct Frame {
     /// the terrain's smooth normals (Gouraud) by screen position, view space (y up, as the
     /// shaders' `P`), facing the camera
     normals: KeyMap<[f32; 3]>,
+    /// the terrain's grid points (column | row << 16, 512 half units apart) by screen position
+    /// (`tone.rs`)
+    cells: KeyMap<u32>,
     /// the terrain list's grid: (column, row) -> index (kept: no allocation per picture)
     grid: KeyMap<u32>,
 }
@@ -294,7 +297,7 @@ fn project(c: &mut Cpu, addr: u32) {
     }
     let (src, mat) = (c.r[crate::rt::EDX], c.r[crate::rt::EAX]);
     super::projection::run(c, addr, addr == PROJECT_MODEL);
-    if addr == PROJECT_TERRAIN && super::sunlight::enabled() {
+    if addr == PROJECT_TERRAIN && (super::sunlight::enabled() || super::tone::enabled()) {
         terrain_normals(src, mat, out, n);
     }
     if depth_log() {
@@ -328,6 +331,7 @@ pub fn clear() {
         f.points.clear();
         f.cells_made = false;
         f.normals.clear();
+        f.cells.clear();
     });
 }
 
@@ -346,7 +350,7 @@ fn terrain_normals(src: u32, mat: u32, out: u32, n: u32) {
     let cell = |p: [f32; 3]| ((p[0] / 512.0).round() as i32, (p[2] / 512.0).round() as i32);
     let gk = |(i, j): (i32, i32)| i as u16 as u32 | (j as u16 as u32) << 16;
     FRAME.with_borrow_mut(|f| {
-        let Frame { normals, grid, .. } = f;
+        let Frame { normals, cells, grid, .. } = f;
         grid.clear();
         for k in 0..n {
             grid.insert(gk(cell(pt(k))), k);
@@ -354,6 +358,9 @@ fn terrain_normals(src: u32, mat: u32, out: u32, n: u32) {
         for k in 0..n {
             let p = pt(k);
             let (i, j) = cell(p);
+            let r = out + 8 * k;
+            let at_screen = key(m.rd16(r) as i16, m.rd16(r + 2) as i16);
+            cells.insert(at_screen, gk((i, j)));
             let at = |di: i32, dj: i32| grid.get(&gk((i + di, j + dj))).map(|&q| pt(q));
             // the slope along x and z: (dy, dx) over the neighbours there
             let slope = |a: Option<[f32; 3]>, b: Option<[f32; 3]>, axis: usize| -> f32 {
@@ -379,8 +386,7 @@ fn terrain_normals(src: u32, mat: u32, out: u32, n: u32) {
             if v[0] * pc[0] - v[1] * pc[1] + v[2] * pc[2] > 0.0 {
                 v = v.map(|e| -e);
             }
-            let r = out + 8 * k;
-            normals.insert(key(m.rd16(r) as i16, m.rd16(r + 2) as i16), v);
+            normals.insert(at_screen, v);
         }
     });
 }
@@ -388,12 +394,25 @@ fn terrain_normals(src: u32, mat: u32, out: u32, n: u32) {
 /// The terrain's smooth normal at a vertex (x, y in pixels of the game's resolution), as
 /// `depths` finds the depth.
 pub fn normal_at(x: f32, y: f32) -> Option<[f32; 3]> {
+    let k = screen_key(x, y);
+    FRAME.with_borrow(|f| f.normals.get(&k).copied())
+}
+
+/// The terrain's grid point (column, row) projected at a vertex (x, y in pixels of the game's
+/// resolution), as `normal_at`.
+pub fn terrain_cell(x: f32, y: f32) -> Option<(i32, i32)> {
+    let k = screen_key(x, y);
+    FRAME.with_borrow(|f| f.cells.get(&k).map(|&c| (c as u16 as i16 as i32, (c >> 16) as u16 as i16 as i32)))
+}
+
+/// A vertex's key among the projected points (its place in 1/8 pixels, the draw offset off).
+fn screen_key(x: f32, y: f32) -> u32 {
     let m = super::mem();
     let (ox, oy) = (m.rd32(DRAW_OFFSET) as i32, m.rd32(DRAW_OFFSET + 4) as i32);
     let s = 8.0 * scale();
     let r = |v: f32| (v + 0.5f32.copysign(v)) as i32;
     let (x, y) = (r(x * s) - ox, r(y * s) - oy);
-    FRAME.with_borrow(|f| f.normals.get(&key(x as i16, y as i16)).copied())
+    key(x as i16, y as i16)
 }
 
 /// The z of the projected point nearest to (x, y) (pixels of the game's resolution) within

@@ -121,9 +121,11 @@ pub struct Settings {
     pub lit_smoke: bool,
     /// sparks and debris fly from explosions (`platform::particles`)
     pub particles: bool,
+    /// the terrain's tiles brought to their neighbours' tone at the edges (`platform::tone`)
+    pub terrain_tone: bool,
     /// frames a second and a frame time graph in the window's top left corner (`platform::stats`)
     pub show_fps: bool,
-    /// the sun's share of the light, percent (`platform::sunlight`)
+    /// the lighting's strength, percent (`platform::sunlight`)
     pub sun_light: u32,
     /// warm sunlight, cool shade, percent
     pub sun_tint: u32,
@@ -136,7 +138,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { window: None, fullscreen: false, frame_rate: FrameRate::Display, vsync: true, msaa: 4, texture_filter: 16, widescreen: true, ambient_occlusion: true, dynamic_lights: true, shadows: true, shadow_quality: ShadowQuality::Mid, bloom: true, heat_shimmer: true, depth_buffer: true, lit_smoke: true, particles: true, show_fps: false, sun_light: 100, sun_tint: 50, tonemap: Tonemap::Aces, sun_light_on: true, sun_tint_on: true, }
+        Settings { window: None, fullscreen: false, frame_rate: FrameRate::Display, vsync: true, msaa: 4, texture_filter: 16, widescreen: true, ambient_occlusion: true, dynamic_lights: true, shadows: true, shadow_quality: ShadowQuality::Mid, bloom: true, heat_shimmer: true, depth_buffer: true, lit_smoke: true, particles: true, terrain_tone: true, show_fps: false, sun_light: 100, sun_tint: 50, tonemap: Tonemap::Aces, sun_light_on: true, sun_tint_on: true }
     }
 }
 
@@ -206,6 +208,9 @@ pub fn get() -> Settings {
     }
     if let Some(v) = env("NSTRIKE_PARTICLES") {
         s.particles = v == "1";
+    }
+    if let Some(v) = env("NSTRIKE_TERRAIN_TONE") {
+        s.terrain_tone = v == "1";
     }
     if let Some(v) = env("NSTRIKE_STATS") {
         s.show_fps = v == "1";
@@ -295,6 +300,7 @@ pub fn parse(text: &str, mut warn: impl FnMut(String)) -> Settings {
             "depth_buffer" => v.parse().ok().map(|b| s.depth_buffer = b),
             "lit_smoke" => v.parse().ok().map(|b| s.lit_smoke = b),
             "particles" => v.parse().ok().map(|b| s.particles = b),
+            "terrain_tone" => v.parse().ok().map(|b| s.terrain_tone = b),
             "show_fps" => v.parse().ok().map(|b| s.show_fps = b),
             "sun_light" => v.parse().ok().filter(|n| PERCENT_CHOICES.contains(n)).map(|n| s.sun_light = n),
             "sun_tint" => v.parse().ok().filter(|n| PERCENT_CHOICES.contains(n)).map(|n| s.sun_tint = n),
@@ -387,10 +393,14 @@ pub fn render(s: &Settings) -> String {
          # Particles: sparks and debris fly from explosions: true or false.\n\
          particles = {}\n\
          \n\
+         # Terrain tone: the ground's tiles meet their neighbours in the same tone (no\n\
+         # chequerboard): true or false.\n\
+         terrain_tone = {}\n\
+         \n\
          # Frames a second and a frame time graph in the top left corner (F12 too): true or false.\n\
          show_fps = {}\n\
          \n\
-         # Lighting in missions, in percent: the sun's share of the light (0: half), warm\n\
+         # Lighting in missions, in percent: its strength (0: unlit), warm\n\
          # sunlight and cool sky light. Each one of {}.\n\
          sun_light = {}\n\
          sun_tint = {}\n\
@@ -418,6 +428,7 @@ pub fn render(s: &Settings) -> String {
         s.depth_buffer,
         s.lit_smoke,
         s.particles,
+        s.terrain_tone,
         s.show_fps,
         list(PERCENT_CHOICES),
         s.sun_light,
