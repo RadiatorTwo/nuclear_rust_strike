@@ -1,4 +1,5 @@
-//! The game's EXE: sections at their virtual addresses, and its import table.
+//! A PE image (the game's EXE or a DLL): sections at their virtual addresses, its imports and
+//! exports, its relocations (`rebase`), its resources, and what is known about its functions (`load_functions`, `symbols`).
 
 use std::path::Path;
 
@@ -8,6 +9,8 @@ pub struct Section {
     pub vsize: u32,
     pub raw: u32,
     pub rsize: u32,
+    /// executable (IMAGE_SCN_CNT_CODE or IMAGE_SCN_MEM_EXECUTE)
+    pub exec: bool,
 }
 
 pub struct Image {
@@ -33,74 +36,244 @@ fn le32(d: &[u8], o: usize) -> u32 {
 
 impl Image {
     pub fn load(path: &Path) -> std::io::Result<Image> {
-        let data = std::fs::read(path)?;
+        Ok(Image::parse(std::fs::read(path)?))
+    }
+
+    /// From the file's bytes.
+    pub fn parse(data: Vec<u8>) -> Image {
         let pe = le32(&data, 0x3c) as usize;
         let nsec = le16(&data, pe + 6) as usize;
         let opt = le16(&data, pe + 20) as usize;
         let base = le32(&data, pe + 24 + 28);
         let entry = base + le32(&data, pe + 24 + 16);
-        let image_end = base + le32(&data, pe + 24 + 56);
         let mut sections: Vec<Section> = (0..nsec)
             .map(|i| {
                 let o = pe + 24 + opt + i * 40;
-                let name = data[o..o + 8].iter().take_while(|&&b| b != 0).map(|&b| b as char).collect();
+                let name = data[o..o + 8]
+                    .iter()
+                    .take_while(|&&b| b != 0)
+                    .map(|&b| b as char)
+                    .collect();
+                let (vsize, mut rsize, raw) =
+                    (le32(&data, o + 8), le32(&data, o + 16), le32(&data, o + 20));
+                // Watcom leaves every virtual size 0 (the raw size is the size), and gives
+                // its .bss a raw size but no raw data (offset 0): uninitialised, zeros
+                let vsize = if vsize == 0 { rsize } else { vsize };
+                if raw == 0 {
+                    rsize = 0;
+                }
                 Section {
                     name,
-                    vsize: le32(&data, o + 8),
+                    vsize,
                     va: base + le32(&data, o + 12),
-                    rsize: le32(&data, o + 16),
-                    raw: le32(&data, o + 20),
+                    rsize,
+                    raw,
+                    exec: le32(&data, o + 36) & 0x2000_0020 != 0,
                 }
             })
             .collect();
-        // uninitialised data (.bss): Watcom gives its size as raw data at file offset 0
-        for s in sections.iter_mut().filter(|s| s.raw == 0) {
-            s.vsize = s.vsize.max(s.rsize);
-            s.rsize = 0;
+        // Watcom's data sections (every virtual size 0) reach up to the next one: Nuclear
+        // Strike's DGROUP has data beyond its raw size (0x4f7200..0x500000)
+        let zero: Vec<bool> = (0..nsec).map(|i| le32(&data, pe + 24 + opt + i * 40 + 8) == 0).collect();
+        let ends: Vec<u32> = sections.iter().map(|s| s.va).collect();
+        for (s, _) in sections.iter_mut().zip(&zero).filter(|(s, z)| **z && !s.exec) {
+            if let Some(&e) = ends.iter().filter(|&&e| e > s.va).min() {
+                s.vsize = s.vsize.max(e - s.va);
+            }
         }
-        // Watcom's linker leaves every virtual size 0: a section reaches up to the next one
-        let mut ends: Vec<u32> = sections.iter().map(|s| s.va).collect();
-        ends.push(image_end);
-        ends.sort_unstable();
-        for s in sections.iter_mut().filter(|s| s.vsize == 0) {
-            s.vsize = ends.iter().copied().find(|&e| e > s.va).unwrap_or(s.va + s.rsize) - s.va;
+        Image {
+            data,
+            base,
+            entry,
+            sections,
         }
-        let _ = SYMBOLS.set(crate::cv::publics(&data).into_iter().map(|p| (p.addr, p.name)).collect());
-        Ok(Image { data, base, entry, sections })
+    }
+
+    /// Is `a` in an executable section?
+    pub fn is_code(&self, a: u32) -> bool {
+        self.code_section(a).is_some()
+    }
+
+    /// The executable section holding `a`.
+    pub fn code_section(&self, a: u32) -> Option<&Section> {
+        self.sections
+            .iter()
+            .find(|s| s.exec && a >= s.va && a < s.va + s.vsize.max(s.rsize))
     }
 
     /// Bytes at a virtual address; zeros past a section's raw data (.bss); `None` outside
     /// every section.
     pub fn read(&self, addr: u32, n: usize) -> Option<Vec<u8>> {
         // the headers, before the first section
-        let first = self.sections.iter().map(|s| s.va).min().unwrap_or(self.base);
+        let first = self
+            .sections
+            .iter()
+            .map(|s| s.va)
+            .min()
+            .unwrap_or(self.base);
         if addr >= self.base && addr < first {
-            return Some((0..n as u32).map(|k| self.data.get((addr - self.base + k) as usize).copied().unwrap_or(0)).collect());
+            return Some(
+                (0..n as u32)
+                    .map(|k| {
+                        self.data
+                            .get((addr - self.base + k) as usize)
+                            .copied()
+                            .unwrap_or(0)
+                    })
+                    .collect(),
+            );
         }
-        let s = self.sections.iter().find(|s| addr >= s.va && addr < s.va + s.vsize.max(s.rsize))?;
+        let s = self
+            .sections
+            .iter()
+            .find(|s| addr >= s.va && addr < s.va + s.vsize.max(s.rsize))?;
         let off = addr - s.va;
         Some(
             (0..n as u32)
                 .map(|k| {
                     let o = off + k;
-                    if o < s.rsize { self.data.get((s.raw + o) as usize).copied().unwrap_or(0) } else { 0 }
+                    if o < s.rsize {
+                        self.data.get((s.raw + o) as usize).copied().unwrap_or(0)
+                    } else {
+                        0
+                    }
                 })
                 .collect(),
         )
     }
 
-    /// Replaces the bytes at a virtual address (in a section's raw data) when they are `old`.
+    /// The addresses of the words the relocations (.reloc, HIGHLOW entries) name: the places
+    /// that hold an address of the image (empty for an image without relocations).
+    pub fn relocated(&self) -> Vec<u32> {
+        // images built in memory (tests) may have no headers
+        let word = |o: usize| self.data.get(o..o + 4).map(|_| le32(&self.data, o));
+        let Some((rva, size)) = word(0x3c).and_then(|pe| {
+            let pe = pe as usize;
+            Some((word(pe + 24 + 136)?, word(pe + 24 + 140)?))
+        }) else {
+            return Vec::new();
+        };
+        let mut at = Vec::new();
+        let mut b = self.base + rva;
+        while rva != 0 && b < self.base + rva + size {
+            let (page, len) = (self.u32(b), self.u32(b + 4));
+            if len < 8 {
+                break;
+            }
+            for k in (8..len).step_by(2) {
+                let e = self
+                    .read(b + k, 2)
+                    .map_or(0, |e| u16::from_le_bytes([e[0], e[1]]));
+                if e >> 12 == 3 {
+                    at.push(self.base + page + (e & 0xfff) as u32);
+                }
+            }
+            b += len;
+        }
+        at
+    }
+
+    /// Move the image to another base: its relocations (.reloc, HIGHLOW entries) applied to
+    /// the file's bytes, the sections and the entry moved.
+    pub fn rebase(&mut self, base: u32) {
+        let delta = base.wrapping_sub(self.base);
+        for a in self.relocated() {
+            let o = self
+                .sections
+                .iter()
+                .find(|s| a >= s.va && a < s.va + s.rsize)
+                .map(|s| (s.raw + a - s.va) as usize);
+            if let Some(o) = o {
+                let v = le32(&self.data, o).wrapping_add(delta);
+                self.data[o..o + 4].copy_from_slice(&v.to_le_bytes());
+            }
+        }
+        for s in &mut self.sections {
+            s.va = s.va.wrapping_add(delta);
+        }
+        self.entry = self.entry.wrapping_add(delta);
+        self.base = base;
+    }
+
+    /// Several images (each at its own base) as one, for finding and compiling their code
+    /// together. Base and entry are the first one's; the headers of the others are left out.
+    pub fn combine(parts: &[&Image]) -> Image {
+        let mut data = Vec::new();
+        let mut sections = Vec::new();
+        for img in parts {
+            let at = data.len() as u32;
+            data.extend_from_slice(&img.data);
+            sections.extend(img.sections.iter().map(|s| Section {
+                name: s.name.clone(),
+                raw: s.raw + at,
+                ..*s
+            }));
+        }
+        Image {
+            data,
+            base: parts[0].base,
+            entry: parts[0].entry,
+            sections,
+        }
+    }
+
+    /// Count `lo..hi` of a section that is not executable as code: hand-written assembly the
+    /// linker put among the data (Ignition's decoder at 0x499abc in .data). The section is
+    /// split into its part before, the code, and its part after (same names).
+    pub fn mark_code(&mut self, lo: u32, hi: u32) -> Result<(), String> {
+        let k = self
+            .sections
+            .iter()
+            .position(|s| !s.exec && lo >= s.va && hi <= s.va + s.rsize.min(s.vsize) && lo < hi)
+            .ok_or_else(|| format!("code at {lo:#x}..{hi:#x}: not in one data section's bytes"))?;
+        let s = self.sections.remove(k);
+        let part = |from: u32, to: u32, exec: bool| Section {
+            name: s.name.clone(),
+            va: from,
+            vsize: to - from,
+            raw: s.raw + (from - s.va),
+            rsize: s.rsize.saturating_sub(from - s.va).min(to - from),
+            exec,
+        };
+        let end = s.va + s.vsize.max(s.rsize);
+        let mut parts = vec![part(lo, hi, true)];
+        if lo > s.va {
+            parts.insert(0, part(s.va, lo, false));
+        }
+        if hi < end {
+            parts.push(part(hi, end, false));
+        }
+        self.sections.splice(k..k, parts);
+        Ok(())
+    }
+
+    /// Replaces the bytes at a virtual address (in a section's raw data) when they are `old`:
+    /// a change to the game's code before it is compiled (`Game::code_patches`). Other bytes
+    /// there (another version of the EXE) are an error, nothing is changed.
     pub fn patch(&mut self, addr: u32, old: &[u8], new: &[u8]) -> Result<(), String> {
-        assert_eq!(old.len(), new.len());
+        if old.len() != new.len() {
+            return Err(format!(
+                "patch at {addr:#x}: {} bytes for {}",
+                new.len(),
+                old.len()
+            ));
+        }
         let s = self
             .sections
             .iter()
-            .find(|s| addr >= s.va && addr + old.len() as u32 <= s.va + s.rsize)
+            .find(|s| {
+                addr >= s.va && addr as u64 + old.len() as u64 <= s.va as u64 + s.rsize as u64
+            })
             .ok_or_else(|| format!("patch at {addr:#x}: not in a section's data"))?;
         let at = (s.raw + addr - s.va) as usize;
-        let bytes = &mut self.data[at..at + old.len()];
+        let bytes = self
+            .data
+            .get_mut(at..at + old.len())
+            .ok_or_else(|| format!("patch at {addr:#x}: past the file's end"))?;
         if bytes != old {
-            return Err(format!("patch at {addr:#x}: {bytes:02x?} instead of {old:02x?}"));
+            return Err(format!(
+                "patch at {addr:#x}: {bytes:02x?} instead of {old:02x?}"
+            ));
         }
         bytes.copy_from_slice(new);
         Ok(())
@@ -111,11 +284,16 @@ impl Image {
     }
 
     pub fn u32(&self, addr: u32) -> u32 {
-        self.read(addr, 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        self.read(addr, 4)
+            .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     }
 
     fn cstr(&self, addr: u32) -> String {
-        (0..).map(|k| self.byte(addr + k)).take_while(|&b| b != 0).map(|b| b as char).collect()
+        (0..)
+            .map(|k| self.byte(addr + k))
+            .take_while(|&b| b != 0)
+            .map(|b| b as char)
+            .collect()
     }
 
     pub fn imports(&self) -> Vec<Import> {
@@ -134,36 +312,142 @@ impl Image {
                 if thunk == 0 {
                     break;
                 }
-                let name =
-                    if thunk & 0x8000_0000 != 0 { format!("#{}", thunk & 0xffff) } else { self.cstr(self.base + thunk + 2) };
-                out.push(Import { iat: self.base + ft + 4 * k, dll: dll.clone(), name });
+                let name = if thunk & 0x8000_0000 != 0 {
+                    format!("#{}", thunk & 0xffff)
+                } else {
+                    self.cstr(self.base + thunk + 2)
+                };
+                out.push(Import {
+                    iat: self.base + ft + 4 * k,
+                    dll: dll.clone(),
+                    name,
+                });
             }
             d += 20;
         }
         out
     }
+
+    /// Every export by its ordinal: (address, ordinal).
+    pub fn export_ordinals(&self) -> Vec<(u32, u32)> {
+        let pe = le32(&self.data, 0x3c) as usize;
+        let rva = le32(&self.data, pe + 24 + 96);
+        if rva == 0 {
+            return Vec::new();
+        }
+        let d = self.base + rva;
+        let (ord_base, nfuncs, funcs) = (
+            self.u32(d + 16),
+            self.u32(d + 20),
+            self.base + self.u32(d + 28),
+        );
+        (0..nfuncs)
+            .filter(|&k| self.u32(funcs + 4 * k) != 0)
+            .map(|k| (self.base + self.u32(funcs + 4 * k), ord_base + k))
+            .collect()
+    }
+
+    /// The exported functions: (address, name); ordinal-only exports are named `#n`.
+    pub fn exports(&self) -> Vec<(u32, String)> {
+        let pe = le32(&self.data, 0x3c) as usize;
+        let rva = le32(&self.data, pe + 24 + 96);
+        if rva == 0 {
+            return Vec::new();
+        }
+        let d = self.base + rva;
+        let (ord_base, nfuncs, nnames) = (self.u32(d + 16), self.u32(d + 20), self.u32(d + 24));
+        let (funcs, names, ords) = (
+            self.base + self.u32(d + 28),
+            self.base + self.u32(d + 32),
+            self.base + self.u32(d + 36),
+        );
+        let mut out: Vec<(u32, String)> = (0..nfuncs)
+            .filter(|&k| self.u32(funcs + 4 * k) != 0)
+            .map(|k| {
+                (
+                    self.base + self.u32(funcs + 4 * k),
+                    format!("#{}", ord_base + k),
+                )
+            })
+            .collect();
+        for k in 0..nnames {
+            let ord = (self.u32(ords + 2 * k) & 0xffff) + ord_base;
+            let name = self.cstr(self.base + self.u32(names + 4 * k));
+            let a = self.base + self.u32(funcs + 4 * (ord - ord_base));
+            if let Some(e) = out.iter_mut().find(|e| e.0 == a && e.1.starts_with('#')) {
+                e.1 = name;
+            }
+        }
+        out
+    }
 }
 
-static SYMBOLS: std::sync::OnceLock<std::collections::BTreeMap<u32, String>> = std::sync::OnceLock::new();
+/// One entry of a functions.json (function boundaries from a Ghidra export).
+#[derive(serde::Deserialize)]
+pub struct FuncInfo {
+    pub addr: String,
+    pub size: u32,
+    pub name: String,
+}
 
-/// Names by address: the EXE's own (its CodeView publics, `cv`), and ours from
-/// data/symbols.txt (built into the program) for what has none.
+/// A functions.json (the game embeds its own with `include_str!`): (start, end, name), sorted;
+/// at their places in the version that runs (`ver`).
+pub fn load_functions(json: &str) -> Vec<(u32, u32, String)> {
+    let list: Vec<FuncInfo> = serde_json::from_str(json).expect("functions.json");
+    let mut out: Vec<(u32, u32, String)> = list
+        .into_iter()
+        .filter(|f| {
+            !crate::ver::gone(u32::from_str_radix(f.addr.trim_start_matches("0x"), 16).unwrap_or(0))
+        })
+        .map(|f| {
+            let lo = u32::from_str_radix(f.addr.trim_start_matches("0x"), 16)
+                .expect("functions.json: bad addr");
+            (crate::ver::at(lo), crate::ver::at(lo + f.size), f.name)
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+static SYMBOLS_TXT: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// The game's symbols.txt ("0x<address> <name> <description>" lines; the game embeds it with
+/// `include_str!`). Before the first `symbols()`.
+pub fn set_symbols(txt: &'static str) {
+    let _ = SYMBOLS_TXT.set(txt);
+}
+
+static PUBLICS: std::sync::OnceLock<std::collections::BTreeMap<u32, String>> = std::sync::OnceLock::new();
+
+/// The EXE's own names (its CodeView publics, `cv`): they win over symbols.txt's. Before the
+/// first `symbols()`.
+pub fn set_publics(names: std::collections::BTreeMap<u32, String>) {
+    let _ = PUBLICS.set(names);
+}
+
+/// Names by address: the EXE's own (`set_publics`), and the game's symbols.txt
+/// (`set_symbols`) for what has none (in the version that runs: `ver`).
 pub fn symbols() -> &'static std::collections::BTreeMap<u32, String> {
-    static S: std::sync::OnceLock<std::collections::BTreeMap<u32, String>> = std::sync::OnceLock::new();
+    static S: std::sync::OnceLock<std::collections::BTreeMap<u32, String>> =
+        std::sync::OnceLock::new();
     S.get_or_init(|| {
-        let mut m = SYMBOLS.get().cloned().unwrap_or_default();
-        for l in include_str!("../data/symbols.txt").lines() {
-            let mut w = l.split_whitespace();
-            let (Some(a), Some(n)) = (w.next().and_then(|a| u32::from_str_radix(a.strip_prefix("0x")?, 16).ok()), w.next()) else {
-                continue;
-            };
-            m.entry(a).or_insert_with(|| n.to_string());
-        }
+        let mut m: std::collections::BTreeMap<u32, String> = SYMBOLS_TXT
+            .get()
+            .copied()
+            .unwrap_or("")
+            .lines()
+            .filter_map(|l| {
+                let mut w = l.split_whitespace();
+                let a = u32::from_str_radix(w.next()?.strip_prefix("0x")?, 16).ok()?;
+                Some((crate::ver::at(a), w.next()?.to_string()))
+            })
+            .collect();
+        m.extend(PUBLICS.get().cloned().unwrap_or_default());
         m
     })
 }
 
-/// An address with its name, if it has one: "0x4a841e _wstart2_".
+/// An address with its name, if it has one: "0x446e00 robot_update".
 pub fn named(a: u32) -> String {
     match symbols().get(&a) {
         Some(n) => format!("{a:#x} {n}"),
@@ -179,9 +463,13 @@ pub enum ResId<'a> {
 }
 
 impl ResId<'_> {
-    /// From a guest argument: a number up to 0xffff, else a pointer to a string.
-    pub fn from_guest(p: u32) -> ResId<'static> {
-        if p <= 0xffff { ResId::Id(p) } else { ResId::Name(Box::leak(crate::platform::cstr(p).into_boxed_str())) }
+    /// From a guest argument: a number up to 0xffff, else a pointer to a string (`cstr` reads it).
+    pub fn from_guest(p: u32, cstr: impl Fn(u32) -> String) -> ResId<'static> {
+        if p <= 0xffff {
+            ResId::Id(p)
+        } else {
+            ResId::Name(Box::leak(cstr(p).into_boxed_str()))
+        }
     }
 }
 
@@ -203,7 +491,11 @@ fn res_entries(rd: &dyn Fn(u32) -> u8, root: u32, dir: u32) -> Vec<(ResName, u32
             let name = r32(e);
             let name = if name & 0x8000_0000 != 0 {
                 let p = root + (name & 0x7fff_ffff);
-                ResName::Name((0..r16(p)).map(|k| char::from_u32(r16(p + 2 + 2 * k)).unwrap_or('?')).collect())
+                ResName::Name(
+                    (0..r16(p))
+                        .map(|k| char::from_u32(r16(p + 2 + 2 * k)).unwrap_or('?'))
+                        .collect(),
+                )
             } else {
                 ResName::Id(name)
             };
@@ -228,7 +520,11 @@ pub fn list_resources(rd: &dyn Fn(u32) -> u8, base: u32, ty: ResId) -> Vec<(ResN
         _ => false,
     };
     let sub = |off: u32| (off & 0x8000_0000 != 0).then(|| root + (off & 0x7fff_ffff));
-    let Some(types) = res_entries(rd, root, root).into_iter().find(|e| matches(&e.0, ty)).and_then(|e| sub(e.1)) else {
+    let Some(types) = res_entries(rd, root, root)
+        .into_iter()
+        .find(|e| matches(&e.0, ty))
+        .and_then(|e| sub(e.1))
+    else {
         return Vec::new();
     };
     res_entries(rd, root, types)
@@ -242,7 +538,12 @@ pub fn list_resources(rd: &dyn Fn(u32) -> u8, base: u32, ty: ResId) -> Vec<(ResN
 }
 
 /// One resource: address and size of its data.
-pub fn find_resource(rd: &dyn Fn(u32) -> u8, base: u32, ty: ResId, id: ResId) -> Option<(u32, u32)> {
+pub fn find_resource(
+    rd: &dyn Fn(u32) -> u8,
+    base: u32,
+    ty: ResId,
+    id: ResId,
+) -> Option<(u32, u32)> {
     list_resources(rd, base, ty)
         .into_iter()
         .find(|(n, ..)| match (n, id) {

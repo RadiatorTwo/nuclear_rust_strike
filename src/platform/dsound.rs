@@ -703,7 +703,7 @@ fn play_sound(c: &mut Cpu) -> u32 {
         return 0;
     }
     let found = if flags & SND_RESOURCE == SND_RESOURCE {
-        resource(ResId::Name("WAVE"), ResId::from_guest(s))
+        resource(ResId::Name("WAVE"), ResId::from_guest(s, super::cstr))
     } else if flags & SND_MEMORY != 0 {
         Some((s, 1 << 24))
     } else if flags & SND_FILENAME != 0 {

@@ -1,13 +1,18 @@
 //! Disassembles one function as discovery sees it:  dis <NUKEPC.EXE> <addr>
 //! (`all`: every function, each headed by its address). Names (the EXE's own and data/symbols.txt) are shown
 //! in the heading and after the targets of calls and jumps.
-use nstrike::discover::{Code, Program, TEXT_END};
+use nstrike::TEXT_END;
+use nstrike::discover::{Code, Program};
 use nstrike::image::{Image, named, symbols};
 use std::path::Path;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let img = Image::load(Path::new(&args[1])).unwrap();
-    let ranges = nstrike::cv::functions(&nstrike::cv::publics(&img.data), TEXT_END);
+    let mut img = Image::load(Path::new(&args[1])).unwrap();
+    nstrike::data_after_text(&mut img);
+    let publics = nstrike::cv::publics(&img.data);
+    nstrike::image::set_symbols(include_str!("../data/symbols.txt"));
+    nstrike::image::set_publics(publics.iter().map(|p| (p.addr, p.name.clone())).collect());
+    let ranges = nstrike::cv::functions(&publics, TEXT_END);
     let mut code = Code::new(&img);
     let prog = Program::build(&mut code, &ranges);
     let line = |a: u32, i: &iced_x86::Instruction| {

@@ -36,6 +36,22 @@ Copied so far: `rt.rs`, `lift.rs`, `lift/x87.rs`, `jit.rs`, `discover.rs`, `smc.
 `gdi32`, `ddraw`, `dsound`, `misc`, `window`, `gl`, `examples/dis.rs`, `tests/` (x87, smc).
 Left out: FCop's dialogs (`dialog/`), gamepads, cheats, recording, display settings.
 
+Recompiler core from recomp_kit (2026-12-13, its `crates/recomp/src` as of f1fcfaa, copied
+whole: `lift.rs`, `lift/x87.rs`, `lift/mmx.rs`, `rt.rs`, `jit.rs`, `discover.rs`, `smc.rs`,
+`image.rs`, `ver.rs`, and its `tests/`). Brings: small functions inlined at direct calls,
+rep movs/stos forward as loops, flag liveness, x87 control and status word in variables, TOP
+read once per cached run, versions for 0x07f and the usual control words, 0xe3f inline, the
+x87 cache written back before falling into the next function, overlapping instructions as
+joins, MMX. Our changes to it: `config.rs` reads `NSTRIKE_<NAME>` (the kit reads command-line
+options); `image::set_publics` (CodeView names, over `data/symbols.txt`); Watcom data sections
+reach up to the next section (DGROUP is used up to 0x500000, beyond its raw size);
+`Program::build` takes code immediates (`push offset callback`) as entries, also in functions
+found on the way (Miles timer callback 0x497d3c, ObjMgr's draw callback 0x42c018);
+`TEXT_START`/`TEXT_END` and `data_after_text` (BEGTEXT's DirectInput formats as data) in
+`lib.rs`. `NSTRIKE_WATCH` no longer names the last loop head (the kit's `rt_yield` has no
+address). Not taken: PowerVR, launcher, gilrs-core/DualSense, CD music, switches as
+arguments, semaphores/thread messages/ToAscii (the game uses none).
+
 ## The game
 
 - CD (`Nuclear Strike (USA).bin`, Mode1/2352, volume `NUKEPC`): `setup.esa` (EA installer

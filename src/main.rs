@@ -9,7 +9,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use nstrike::discover::{Code, Program, TEXT_END};
+use nstrike::TEXT_END;
+use nstrike::discover::{Code, Program};
 use nstrike::image::Image;
 use nstrike::jit::compile_cached;
 use nstrike::setup;
@@ -72,15 +73,19 @@ fn run() -> u32 {
     };
     let exe = found.unwrap_or_else(|text| fail(&text));
     let mut img = Image::load(&exe).unwrap_or_else(|e| panic!("{}: {e}", exe.display()));
+    nstrike::data_after_text(&mut img);
     for &(addr, old, new) in nstrike::platform::PATCHES.iter().copied().flatten() {
         img.patch(addr, old, new).unwrap_or_else(|e| panic!("{e}"));
     }
     nstrike::platform::gamepad::start(); // gamepads are found while we compile
     let t = Instant::now();
-    let ranges = nstrike::cv::functions(&nstrike::cv::publics(&img.data), TEXT_END);
+    let publics = nstrike::cv::publics(&img.data);
+    nstrike::image::set_symbols(include_str!("../data/symbols.txt"));
+    nstrike::image::set_publics(publics.iter().map(|p| (p.addr, p.name.clone())).collect());
+    let ranges = nstrike::cv::functions(&publics, TEXT_END);
     let mut code = Code::new(&img);
     let prog = Program::build(&mut code, &ranges);
-    let smc = Smc::find(&prog, &mut code);
+    let smc = Smc::find(&prog, &mut code, &Default::default());
     let found = t.elapsed().as_millis();
     let cache = exe.with_file_name(setup::COMPILED);
     let key = cache_key(&img);

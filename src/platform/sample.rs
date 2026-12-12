@@ -151,7 +151,7 @@ fn sample(h: windows_sys::Win32::Foundation::HANDLE) {
 /// The host module an address is in, with the offset in 4 KB pages for our own (".exe+page").
 /// Looked up per 64 KB (`known`).
 #[cfg(windows)]
-fn module_of(a: usize, known: &mut HashMap<usize, Option<(usize, String)>>) -> String {
+pub(super) fn module_of(a: usize, known: &mut HashMap<usize, Option<(usize, String)>>) -> String {
     use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT};
     let m = known.entry(a >> 16).or_insert_with(|| {
         let mut h = std::ptr::null_mut();

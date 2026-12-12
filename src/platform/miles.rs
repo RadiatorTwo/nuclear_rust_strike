@@ -396,10 +396,11 @@ fn start_timer(c: &mut Cpu) -> u32 {
         return 0;
     }
     let (callback, user, hz, run) = (t.callback, t.user, t.hz.clone(), t.run.clone());
+    let stack = super::thread_stack();
     std::thread::Builder::new()
         .stack_size(64 << 20)
         .spawn(move || {
-            let mut tc = super::new_thread_cpu();
+            let mut tc = super::thread_cpu(stack);
             let mut due = Instant::now();
             while run.load(Ordering::Relaxed) {
                 due += Duration::from_secs_f64(1.0 / hz.load(Ordering::Relaxed) as f64);

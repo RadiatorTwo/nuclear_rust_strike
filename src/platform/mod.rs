@@ -488,9 +488,12 @@ pub fn my_thread() -> std::sync::Arc<GuestThread> {
     MY_THREAD.with(|t| t.clone())
 }
 
-/// Run host code that waits (a sleep) from a hook, with the turn handed over meanwhile.
+/// Run host code that waits (a sleep) from a hook, with the turn handed over meanwhile; not
+/// while the turn is held (`hold_turn`: a picture between frames, whose buffer swap paces
+/// here; a sound timer running inside it had its changes put back with the picture's static
+/// data, recomp_kit from Motorhead 1.0, whose sound then stopped for good).
 pub fn without_turn<R>(f: impl FnOnce() -> R) -> R {
-    let held = HELD.get();
+    let held = HELD.get() && !HOLD.get();
     if held {
         turn_give();
     }
@@ -754,8 +757,13 @@ fn report_fault(kind: &str, a: usize, pc: usize) {
             let originals = d.hooks.iter().filter(|h| h.2 <= pc).map(|h| (h.2, h.0, true));
             plain.chain(originals).max_by_key(|e| e.0).map(|e| (e.1, e.2))
         });
+        // a fault in our own code (a hook) is no recompiled function's, whatever lies below it
+        #[cfg(windows)]
+        let host = format!(", host code {}", sample::module_of(pc, &mut std::collections::HashMap::new()));
+        #[cfg(not(windows))]
+        let host = format!(", host code {pc:#x}");
         log!(
-            "fatal: guest memory {kind} at {:#x} in the function at {} (last import call returned to {:#x})",
+            "fatal: guest memory {kind} at {:#x} in the function at {} (last import call returned to {:#x}{host})",
             a - base,
             func.map_or("?".into(), |(f, original)| format!("{}{}", crate::image::named(f), if original { " (the hooked function's original)" } else { "" })),
             LAST_CALL.load(std::sync::atomic::Ordering::Relaxed)
@@ -829,12 +837,19 @@ fn init_tib(tib: u32, lo: u32, hi: u32) {
     m.wr32(tib + 0x18, tib);
 }
 
-/// Guest state for a new thread: its own TIB and a 1 MB stack from the heap.
-pub fn new_thread_cpu() -> Cpu {
+/// A new thread's TIB and stack (TIB address, stack top). Taken by the thread that creates it,
+/// in its order: taken by the new thread when it first ran, their place in the heap depended
+/// on timing, and so did every block after them.
+pub fn thread_stack() -> (u32, u32) {
     let tib = alloc(0x1000);
     let lo = alloc_aligned(1 << 20, 0x1000);
     let hi = lo + (1 << 20);
     init_tib(tib, lo, hi);
+    (tib, hi)
+}
+
+/// Guest state for a new thread: its own TIB and a 1 MB stack from `thread_stack`.
+pub fn thread_cpu((tib, hi): (u32, u32)) -> Cpu {
     let mut c = Cpu::new(mem());
     c.fs_base = tib;
     c.fcw = 0x27f;
@@ -1048,8 +1063,6 @@ pub fn run_game(img: &Image, game_dir: PathBuf) -> u32 {
             // a thread spinning in guest code yields at its loop heads when another one waits
             rt::POLL.store(1, Ordering::Relaxed);
             std::thread::sleep(std::time::Duration::from_millis(50));
-            let y = rt::LAST_YIELD.load(Ordering::Relaxed);
-            log!("watch: last loop head {}", crate::image::named(y));
             log!("watch: last import call returned to {:#x}, turn held {held}, {waiting} waiting, poll {}", LAST_CALL.load(Ordering::Relaxed), rt::POLL.load(Ordering::Relaxed));
         });
     }
@@ -1058,12 +1071,12 @@ pub fn run_game(img: &Image, game_dir: PathBuf) -> u32 {
         std::thread::spawn(move || {
             use std::io::Write;
             let mut out = std::io::BufWriter::new(std::fs::File::create(path).expect("NSTRIKE_COUNT file"));
+            let mut before = std::collections::BTreeMap::new();
             for sec in 1.. {
                 std::thread::sleep(std::time::Duration::from_secs(1));
-                for (k, n) in rt::COUNTS.iter().enumerate() {
-                    let n = n.swap(0, Ordering::Relaxed);
+                for (a, total) in rt::counts() {
+                    let n = total - before.insert(a, total).unwrap_or(0);
                     if n != 0 {
-                        let a = crate::discover::TEXT_START + k as u32;
                         let name = crate::image::symbols().get(&a).map_or("", |n| n.as_str());
                         let _ = writeln!(out, "{sec} {a:x} {n} {name}");
                     }

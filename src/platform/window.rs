@@ -726,7 +726,8 @@ pub fn is_fullscreen() -> bool {
 
 /// Borderless fullscreen on the window's display, or a window again.
 pub fn set_fullscreen(on: bool) {
-    if !on_main() {
+    // fullscreen takes the focus: never in the background (test runs)
+    if !on_main() || background_run() {
         return;
     }
     with_host(|h| {
@@ -893,7 +894,9 @@ impl App {
         // a test run (NSTRIKE_INPUT, NSTRIKE_BACKGROUND) opens inactive, on another monitor if any
         let background = background_run();
         let away = background.then(|| other_monitor(el)).flatten();
-        let attrs = attrs.with_fullscreen(set.fullscreen.then_some(winit::window::Fullscreen::Borderless(away.clone())));
+        // fullscreen takes the focus: never in the background
+        let full = set.fullscreen && !background;
+        let attrs = attrs.with_fullscreen(full.then_some(winit::window::Fullscreen::Borderless(away.clone())));
         let attrs = match &away {
             Some(m) => {
                 let (p, s) = (m.position(), m.size());
@@ -1037,7 +1040,7 @@ impl ApplicationHandler for App {
                 let down = event.state == ElementState::Pressed;
                 if self.alt && matches!(event.physical_key, PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter)) {
                     // Alt+Enter: borderless fullscreen on the window's display, or back
-                    if down && !event.repeat {
+                    if down && !event.repeat && !background_run() {
                         if let Some(w) = &self.window {
                             let full = w.fullscreen().is_some();
                             w.set_fullscreen((!full).then_some(winit::window::Fullscreen::Borderless(None)));
