@@ -356,7 +356,11 @@ arguments, semaphores/thread messages/ToAscii (the game uses none).
   `Local`s: the mission text's thread keeps its own after it ends, every call in a mission
   flushed). The alpha
   test is a vertex attribute (the game changes it between almost all primitives: one draw
-  each, 2026-11-08); a batch ends only at a change of blend, chroma key, filter, clamp, clip. The TMU's
+  each, 2026-11-08); a batch ends only at a change of chroma key, filter, clamp, clip. A
+  change of the blending alone starts a part of the batch (`parts`, recomp_kit 768926c,
+  2026-12-13): one upload, the parts drawn one after the other, `blend_part` sets per part
+  what hangs on the blending (edge, depth attachment's gmode, depth writes and bias), the
+  shadow casters taken per part (`add_casters`). `NSTRIKE_FPS`'s draws count the parts. The TMU's
   memory (texture arrays, textures, palette) outlives grSstWinClose (`KEPT`), as on the card.
   `NSTRIKE_SHOT_MS` sets the picture interval of NSTRIKE_SHOT. The game's Glide
   layer is `gl_*` (0x478cc8...): `gl_ScaledTransferToLFB_` draws 16-bit pictures (movies,

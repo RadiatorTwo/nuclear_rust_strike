@@ -237,6 +237,13 @@ struct Glide {
     no_cast: bool,
     /// the parts of `batch` (word offsets) that are such objects' primitives
     no_cast_parts: Vec<(usize, usize)>,
+    /// the batch's parts with a blending of their own: (vertices before its end, its blending).
+    /// A change of the blending alone does not end the batch: the parts are drawn one after
+    /// the other with everything else set once and one upload (recomp_kit, from Ultim@te Race
+    /// Pro). The last part's blending is `state.blend`.
+    parts: Vec<(usize, (u32, u32))>,
+    /// the depth attachment's mode of the part being drawn (`blend_part`)
+    gmode: i32,
     batch_mode: u32,
     /// the batch's primitives have a depth at every corner: depth-tested (`zbuffer.rs`)
     batch_z: bool,
@@ -915,6 +922,8 @@ impl Glide {
                 cast_only: false,
                 no_cast: false,
                 no_cast_parts: Vec::new(),
+                parts: Vec::new(),
+                gmode: 0,
                 batch_mode: glow::TRIANGLES,
                 own_z: None,
                 own_verts: 0,
@@ -1631,6 +1640,62 @@ impl Glide {
             let key = s.key;
             gl.uniform_3_f32(u.key.as_ref(), (key >> 16 & 0xff) as f32 / 255.0, (key >> 8 & 0xff) as f32 / 255.0, (key & 0xff) as f32 / 255.0);
             gl.uniform_1_i32(u.linear_filter.as_ref(), s.linear as i32);
+            gl.uniform_1_i32(u.albedo.as_ref(), match super::ao::debug_view() {
+                7 => 1,
+                8 => 2,
+                _ if super::sunlight::albedo() => 1,
+                _ => 0,
+            });
+            // the depth buffer: primitives with depth tested; solid ones write it (`blend_part`)
+            let ztest = depth && self.batch_z && super::zbuffer::enabled();
+            if ztest {
+                gl.enable(glow::DEPTH_TEST);
+                gl.depth_func(glow::LEQUAL);
+            }
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
+            let bytes = std::slice::from_raw_parts(self.batch.as_ptr() as *const u8, self.batch.len() * 4);
+            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::STREAM_DRAW);
+            // the parts with a blending of their own, one after the other (`parts`)
+            let last = (self.batch.len() / VERTEX, s.blend);
+            let parts = std::mem::take(&mut self.parts);
+            let (mut from, mut blend) = (0, None);
+            for &(end, b) in parts.iter().chain(std::iter::once(&last)) {
+                if end > from {
+                    if blend != Some(b) {
+                        self.blend_part(gl, &s, b, depth, ztest);
+                        blend = Some(b);
+                    }
+                    if self.gmode == 1 {
+                        self.add_casters(&s, from, end);
+                    }
+                    gl.draw_arrays(self.batch_mode, from as i32, (end - from) as i32);
+                    DRAWS.fetch_add(1, Ordering::Relaxed);
+                }
+                from = end;
+            }
+            self.parts = parts;
+            self.parts.clear();
+            gl.disable(glow::DEPTH_TEST);
+            gl.depth_mask(true);
+            if depth {
+                gl.color_mask_draw_buffer(1, false, false, false, false);
+            }
+            gl.disable(glow::SCISSOR_TEST);
+            gl.disable(glow::BLEND);
+        }
+        self.batch.clear();
+        self.no_cast_parts.clear();
+    }
+
+    /// The blending `blend` (Glide's factors) in GL with what depends on it for state `s`: the
+    /// chroma key's soft edge, the depth attachment's mode (`self.gmode`), the depth buffer's
+    /// writes and bias. `depth`: the depth attachment is drawn into; `ztest`: the depth buffer.
+    ///
+    /// # Safety
+    /// A GL call: the program and the batch's framebuffer are in use.
+    unsafe fn blend_part(&mut self, gl: &glow::Context, s: &State, blend: (u32, u32), depth: bool, ztest: bool) {
+        unsafe {
+            let u = &self.uniforms;
             // blending: Glide factors 0 zero, 1 src alpha, 2 src/dst colour, 3 dst alpha, 4 one,
             // 5 1 - src alpha, 6 1 - src/dst colour, 7 1 - dst alpha
             let factor = |f: u32, dst: bool| match f {
@@ -1643,7 +1708,7 @@ impl Glide {
                 7 => glow::ONE_MINUS_DST_ALPHA,
                 _ => glow::ONE,
             };
-            let (src, dst) = (factor(s.blend.0, false), factor(s.blend.1, true));
+            let (src, dst) = (factor(blend.0, false), factor(blend.1, true));
             let opaque = src == glow::ONE && dst == glow::ZERO;
             let soft = s.chroma && s.linear;
             // the soft chroma key edge: 0 cut at half, 1 alpha = cover (blending turned on for
@@ -1683,77 +1748,70 @@ impl Glide {
                 false => 0,
             };
             gl.uniform_1_i32(u.gmode.as_ref(), gmode);
-            gl.uniform_1_i32(u.albedo.as_ref(), match super::ao::debug_view() {
-                7 => 1,
-                8 => 2,
-                _ if super::sunlight::albedo() => 1,
-                _ => 0,
-            });
-            // the depth buffer: primitives with depth tested; solid ones write it, the others
-            // (blended, darkening) are drawn a little nearer (lying on the ground: no flicker)
-            let ztest = depth && self.batch_z && super::zbuffer::enabled();
+            // the depth buffer: solid ones write it, the others (blended, darkening) are drawn a
+            // little nearer (lying on the ground: no flicker)
             if ztest {
-                gl.enable(glow::DEPTH_TEST);
-                gl.depth_func(glow::LEQUAL);
                 gl.depth_mask(gmode == 1);
             }
             gl.uniform_1_f32(u.zbias.as_ref(), if ztest && gmode != 1 { super::zbuffer::BIAS } else { 0.0 });
-            // the sun's shadow casters: triangles with depth at every corner, the chroma key in
-            // the constant colour's place (`shadows.rs`)
-            if gmode == 1 && self.batch_mode == glow::TRIANGLES && super::shadows::enabled() {
-                let key = s.key;
-                let kc = [(key >> 16 & 0xff) as f32 / 255.0, (key >> 8 & 0xff) as f32 / 255.0, (key & 0xff) as f32 / 255.0, s.chroma as u32 as f32].map(f32::to_bits);
-                let mut parts = self.no_cast_parts.iter().peekable();
-                for (i, t) in self.batch.chunks_exact(3 * VERTEX).enumerate() {
-                    let at = i * 3 * VERTEX;
-                    while parts.next_if(|p| p.1 <= at).is_some() {}
-                    if parts.peek().is_some_and(|p| p.0 <= at) {
-                        continue;
-                    }
-                    if t.chunks_exact(VERTEX).all(|v| f32::from_bits(v[20]) > 0.0) {
-                        for v in t.chunks_exact(VERTEX) {
-                            self.casters.extend_from_slice(&v[..8]);
-                            self.casters.extend(kc);
-                            self.casters.extend_from_slice(&v[12..]);
-                        }
-                    }
-                }
-            }
-            match gmode {
-                // written whole (not blended: its alpha is the normal's)
-                1 => {
-                    gl.color_mask_draw_buffer(1, true, true, true, true);
-                    gl.disable_draw_buffer(glow::BLEND, 1);
-                }
-                2 | 3 => {
-                    gl.color_mask_draw_buffer(1, false, true, false, false);
-                    gl.disable_draw_buffer(glow::BLEND, 1);
-                }
-                _ => {}
-            }
-            gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
-            let bytes = std::slice::from_raw_parts(self.batch.as_ptr() as *const u8, self.batch.len() * 4);
-            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::STREAM_DRAW);
-            gl.draw_arrays(self.batch_mode, 0, (self.batch.len() / VERTEX) as i32);
-            DRAWS.fetch_add(1, Ordering::Relaxed);
-            gl.disable(glow::DEPTH_TEST);
-            gl.depth_mask(true);
             if depth {
-                gl.color_mask_draw_buffer(1, false, false, false, false);
+                match gmode {
+                    // written whole (not blended: its alpha is the normal's)
+                    1 => {
+                        gl.color_mask_draw_buffer(1, true, true, true, true);
+                        gl.disable_draw_buffer(glow::BLEND, 1);
+                    }
+                    2 | 3 => {
+                        gl.color_mask_draw_buffer(1, false, true, false, false);
+                        gl.disable_draw_buffer(glow::BLEND, 1);
+                    }
+                    _ => gl.color_mask_draw_buffer(1, false, false, false, false),
+                }
             }
-            gl.disable(glow::SCISSOR_TEST);
-            gl.disable(glow::BLEND);
+            self.gmode = gmode;
         }
-        self.batch.clear();
-        self.no_cast_parts.clear();
     }
 
-    /// Change the state, drawing what was batched with the old one first.
+    /// The sun's shadow casters among the batch's vertices `from..to` (solid, gmode 1):
+    /// triangles with depth at every corner, the chroma key in the constant colour's place
+    /// (`shadows.rs`).
+    fn add_casters(&mut self, s: &State, from: usize, to: usize) {
+        if self.batch_mode != glow::TRIANGLES || !super::shadows::enabled() {
+            return;
+        }
+        let key = s.key;
+        let kc = [(key >> 16 & 0xff) as f32 / 255.0, (key >> 8 & 0xff) as f32 / 255.0, (key & 0xff) as f32 / 255.0, s.chroma as u32 as f32].map(f32::to_bits);
+        let mut parts = self.no_cast_parts.iter().peekable();
+        let words = &self.batch[from * VERTEX..to * VERTEX];
+        for (i, t) in words.chunks_exact(3 * VERTEX).enumerate() {
+            let at = from * VERTEX + i * 3 * VERTEX;
+            while parts.next_if(|p| p.1 <= at).is_some() {}
+            if parts.peek().is_some_and(|p| p.0 <= at) {
+                continue;
+            }
+            if t.chunks_exact(VERTEX).all(|v| f32::from_bits(v[20]) > 0.0) {
+                for v in t.chunks_exact(VERTEX) {
+                    self.casters.extend_from_slice(&v[..8]);
+                    self.casters.extend(kc);
+                    self.casters.extend_from_slice(&v[12..]);
+                }
+            }
+        }
+    }
+
+    /// Change the state, drawing what was batched with the old one first; a change of the
+    /// blending alone starts a part of the batch (`parts`: the game changes it between
+    /// opaque, alpha and additive all the time).
     fn set(&mut self, gl: &glow::Context, f: impl FnOnce(&mut State)) {
         let mut s = self.state;
         f(&mut s);
         if s != self.state {
-            self.flush(gl);
+            let blend_only = State { blend: self.state.blend, ..s } == self.state;
+            if blend_only && !self.batch.is_empty() {
+                self.parts.push((self.batch.len() / VERTEX, self.state.blend));
+            } else {
+                self.flush(gl);
+            }
             self.state = s;
         }
     }
