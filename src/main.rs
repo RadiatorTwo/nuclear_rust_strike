@@ -15,6 +15,7 @@ use nstrike::image::Image;
 use nstrike::jit::compile_cached;
 use nstrike::setup;
 use nstrike::smc::Smc;
+use nstrike::splash;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -45,21 +46,27 @@ fn output() {
 #[cfg(not(windows))]
 fn output() {}
 
-/// What the player must know before the game can start (no game found, wrong version): in a
-/// message box too, since a release build has no console window.
+/// What the player must know before the game can start (no game found, wrong version): in the
+/// start window, since a release build has no console window.
 fn fail(text: &str) -> ! {
-    eprintln!("{text}");
-    #[cfg(windows)]
-    unsafe {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
-        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-        MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("Nuclear Strike").as_ptr(), MB_OK | MB_ICONERROR);
-    }
+    splash::fail(text);
     std::process::exit(2)
 }
 
 fn main() {
     output();
+    // a panic before the game's window opens is shown in the start window
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        hook(info);
+        let msg = info
+            .payload()
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| info.payload().downcast_ref::<&str>().copied())
+            .unwrap_or("unknown error");
+        splash::fail(&format!("The game could not start:\n{msg}"));
+    }));
     nstrike::platform::reserve_memory();
     // guest calls nest on the host stack like the original's: run on a thread with a large one
     let code = std::thread::Builder::new().stack_size(256 << 20).spawn(run).unwrap().join().unwrap();
@@ -67,6 +74,8 @@ fn main() {
 }
 
 fn run() -> u32 {
+    splash::show();
+    splash::status("Looking for the game...");
     let found = match std::env::args().nth(1) {
         Some(p) => setup::check(Path::new(&p)).map(|_| PathBuf::from(p)),
         None => setup::game_exe(&setup::root()),
@@ -78,7 +87,9 @@ fn run() -> u32 {
         img.patch(addr, old, new).unwrap_or_else(|e| panic!("{e}"));
     }
     nstrike::platform::gamepad::start(); // gamepads are found while we compile
+    nstrike::jit::on_progress(compile_progress);
     let t = Instant::now();
+    splash::progress("Decoding the game's functions...", 0.0);
     let publics = nstrike::cv::publics(&img.data);
     nstrike::image::set_symbols(include_str!("../data/symbols.txt"));
     nstrike::image::set_publics(publics.iter().map(|p| (p.addr, p.name.clone())).collect());
@@ -113,9 +124,24 @@ fn run() -> u32 {
     }
     let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
     let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+    splash::progress("Starting the game...", 1.0);
     let code = nstrike::platform::run_game(&img, dir);
     drop(compiled);
     code
+}
+
+/// The start window's bar over compiling: decoding the functions takes about the first 15 %,
+/// lifting the next 25 %, compiling on every core most of the rest (as measured on first
+/// starts; linking the cached code is quick).
+fn compile_progress(step: nstrike::jit::Step, done: usize, total: usize) {
+    use nstrike::jit::Step;
+    let part = done as f32 / total.max(1) as f32;
+    let (text, fill) = match step {
+        Step::Lift => (format!("Translating the game's code... {done} of {total} functions"), 0.15 + 0.25 * part),
+        Step::Compile => (format!("Compiling the game's code... {done} of {total} functions"), 0.40 + 0.57 * part),
+        Step::Link => ("Linking the compiled code...".to_string(), 0.97),
+    };
+    splash::progress(&text, fill);
 }
 
 /// What the compiled code depends on: this program (any change to the recompiler) and the
