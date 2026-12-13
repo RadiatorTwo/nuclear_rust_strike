@@ -43,3 +43,4 @@ pub mod settings;
 pub mod setup;
 pub mod smc;
 pub mod ver;
+pub mod splash;
