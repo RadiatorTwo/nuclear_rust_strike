@@ -1,5 +1,6 @@
-Put an image of your Nuclear Strike CD (PC version, .bin or .iso) next to
-nstrike.exe or into this folder, then start nstrike.exe.
+Start nstrike-launcher.exe, choose an image of your Nuclear Strike CD (PC
+version, .bin or .iso) and press Play. Or put the image next to nstrike.exe
+or into this folder and start nstrike.exe directly.
 
 At its first start nstrike installs the game from the image into this
 folder, as the CD's installer would ("Full Install"), and checks that it

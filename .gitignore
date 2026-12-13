@@ -2,6 +2,7 @@
 /game_files/
 # build output
 /target/
+/launcher/target/
 # CD images of the game: never committed
 /*.iso
 /*.bin

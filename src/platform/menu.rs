@@ -103,6 +103,7 @@ enum Row {
 
 const DISPLAY: &[Row] = &[Row::Fullscreen, Row::Window, Row::FrameRate, Row::Vsync, Row::Msaa, Row::Filter, Row::Wide, Row::ShowFps, Row::Close];
 const EFFECTS: &[Row] = &[Row::Depth, Row::Ao, Row::Lights, Row::LitSmoke, Row::Shadows, Row::ShadowQuality, Row::Bloom, Row::Heat, Row::Particles, Row::TerrainTone, Row::Close];
+#[allow(dead_code)]
 const LIGHTING: &[Row] = {
     use super::sunlight::Knob;
     &[
@@ -126,7 +127,9 @@ const PAD: &[Row] = &{
 };
 
 /// The pages (tabs): title and rows.
-const PAGES: [(&str, &[Row]); 4] = [("Display", DISPLAY), ("Effects", EFFECTS), ("Lighting", LIGHTING), ("Gamepad", PAD)];
+/// The Lighting page (`LIGHTING`) is left out for now (2026-12-13): its effects are off
+/// (`sunlight::init`, `tonemap::init`).
+const PAGES: [(&str, &[Row]); 3] = [("Display", DISPLAY), ("Effects", EFFECTS), ("Gamepad", PAD)];
 
 pub struct Menu {
     /// the page shown (`PAGES`)

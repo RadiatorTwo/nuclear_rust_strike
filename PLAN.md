@@ -21,6 +21,8 @@ Updated 2026-11-08. Details on how things work: CLAUDE.md.
       `jmp cs:[reg + table]` jump tables, pushf/popf (16 bit), bsf/bsr, the primary sound
       buffer's size, SelectorFromLinearAddress_ hooked (no VGA memory)
 - [x] The EA intro video plays (the game's own player, software DirectDraw)
+- [x] Launcher (`launcher/`, 2026-12-13): CD image, the port's settings, backups, Play; in
+      the look of the game's front end
 
 ## Open
 

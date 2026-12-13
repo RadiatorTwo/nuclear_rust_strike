@@ -1,0 +1,25 @@
+[package]
+name = "nstrike-launcher"
+version = "0.1.0"
+edition = "2024"
+description = "Launcher for nstrike: CD image, the port's settings, backups"
+license = "MIT"
+
+# its own workspace: egui's dependencies never mix with the game's
+[workspace]
+
+[[bin]]
+name = "nstrike-launcher"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow"] }
+rfd = "0.18"
+# the game's setup.rs (included) checks the EXE's SHA-256
+sha2 = "0.11.1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi"] }
+
+[profile.release]
+strip = true

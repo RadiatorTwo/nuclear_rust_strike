@@ -16,10 +16,12 @@ the game.
    card with OpenGL 3.3) and unpack it.
 2. Put an image of your Nuclear Strike CD (PC version, `.bin`/`.cue` or `.iso`) next to
    `nstrike.exe` or into its `game_files` folder.
-3. Start `nstrike.exe`. The first start installs the game from the image into
-   `game_files/NUKEPC` (as the CD's installer would, the videos too: this takes a moment
-   before a window opens) and compiles it (a second or two; kept in
-   `game_files/NUKEPC/compiled.bin`). Later starts are quick; the image is not needed any more.
+3. Start `nstrike-launcher.exe` (or `nstrike.exe` directly). The launcher lets you choose
+   the CD image anywhere, sets the port's settings before the game starts and backs up your
+   saves; Play starts the game. The first start installs the game from the image into
+   `game_files/NUKEPC` (as the CD's installer would, the videos too: this takes a moment)
+   and compiles it (a second or two; kept in `game_files/NUKEPC/compiled.bin`). Later starts
+   are quick; the image is not needed any more.
 
 The US version is supported (`NUKEPC.EXE` with SHA-256 `af308478...26daad`); with any other,
 or without one, nstrike says so. Its messages go to `nstrike.log` next to it.
@@ -43,8 +45,6 @@ Our own menu over the game, **F10**, with tabs (Tab, PgUp / PgDn or LB / RB turn
 - **Display**: window, fullscreen, frame rate, vsync, anti-aliasing, texture filter,
   widescreen, frame rate display
 - **Effects**: each one on or off, shadow quality
-- **Lighting**: the sun on slopes, sun and shade colour, water glint, haze, contrast,
-  saturation (in percent)
 - **Gamepad**: bindings (Enter / A: press a pad control to bind it, Delete / X unbinds)
 
 **F12** shows or hides the frame rate display (frames a second and a frame time graph).
@@ -62,7 +62,9 @@ cargo run --release -- path/to/NUKEPC.EXE
 
 Without a path it uses `game_files` (next to nstrike.exe, else in the current folder) as
 above, installed from a CD image there, next to nstrike.exe or in the current folder.
-`cargo test --release` needs no game files. How it works and what is open: `CLAUDE.md` and
+`cargo test --release` needs no game files. The launcher is a workspace of its own
+(`launcher/`, egui): `cargo build --release --manifest-path launcher/Cargo.toml`; it starts
+the `nstrike.exe` beside it. How it works and what is open: `CLAUDE.md` and
 `PLAN.md`.
 
 [iced-x86]: https://github.com/icedland/iced

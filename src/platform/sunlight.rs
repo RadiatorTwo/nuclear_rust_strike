@@ -99,12 +99,13 @@ impl Knob {
     }
 }
 
-/// At start: the settings.
+/// At start: the settings. Left out of the menus for now (2026-12-13): off unless
+/// `NSTRIKE_SUN` / `NSTRIKE_SUN_TINT` switch them on (the file's switches are not read).
 pub fn init() {
     let mut s = crate::settings::get();
-    for k in [Knob::Sun, Knob::Tint] {
+    for (k, var) in [(Knob::Sun, "NSTRIKE_SUN"), (Knob::Tint, "NSTRIKE_SUN_TINT")] {
         k.cell().store(*k.field(&mut s), Relaxed);
-        k.store_on(*k.switch(&mut s));
+        k.store_on(std::env::var_os(var).is_some() && *k.switch(&mut s));
     }
 }
 

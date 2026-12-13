@@ -15,9 +15,10 @@ use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 /// `Tonemap::ALL`'s index.
 static CURVE: AtomicU8 = AtomicU8::new(0);
 
-/// At start: the setting.
+/// At start: the setting. Left out of the menus with the lighting for now (2026-12-13): Off
+/// unless `NSTRIKE_TONEMAP` names a curve (the file's is not read).
 pub fn init() {
-    let t = crate::settings::get().tonemap;
+    let t = if std::env::var_os("NSTRIKE_TONEMAP").is_some() { crate::settings::get().tonemap } else { Tonemap::Off };
     CURVE.store(Tonemap::ALL.iter().position(|&c| c == t).unwrap_or(0) as u8, Relaxed);
 }
 

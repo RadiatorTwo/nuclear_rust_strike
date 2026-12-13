@@ -19,16 +19,24 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            launcher
       - name: Test
-        run: cargo test --release
+        run: |
+          cargo test --release
+          cargo test --release --manifest-path launcher/Cargo.toml
       - name: Build
-        run: cargo build --release
+        run: |
+          cargo build --release
+          cargo build --release --manifest-path launcher/Cargo.toml
       - name: Package
         shell: pwsh
         run: |
           $name = "nstrike-$env:VERSION-windows-x64"
           New-Item -ItemType Directory $name | Out-Null
-          Copy-Item target/release/nstrike.exe, README.md, LICENSE $name
+          Copy-Item target/release/nstrike.exe, launcher/target/release/nstrike-launcher.exe, README.md, LICENSE $name
           Copy-Item -Recurse dist/game_files $name
           Compress-Archive -Path $name -DestinationPath "$name.zip"
       - uses: actions/upload-artifact@v4

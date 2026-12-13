@@ -536,6 +536,10 @@ arguments, semaphores/thread messages/ToAscii (the game uses none).
   projection (`ao::view`). The terrain projection's float matrix is it / 8192 (`[0x4f3a9c]`,
   terrain points in half units): taken first, the particles were half as deep and in front of
   everything. Setting `particles` (Effects page, `NSTRIKE_PARTICLES`), `NSTRIKE_PARTICLE_LOG=1`.
+- Lighting off for now (2026-12-13): the F10 Lighting page is left out of `menu::PAGES`
+  (`LIGHTING` kept), the launcher has no Lighting tab; sunlight and tint are off and the tone
+  mapping is Off at start whatever nstrike.toml says, unless `NSTRIKE_SUN`, `NSTRIKE_SUN_TINT`
+  or `NSTRIKE_TONEMAP` are set (`sunlight::init`, `tonemap::init`). The code stays.
 - `src/platform/sunlight.rs` (new, 2026-11-28; PBR since 2026-11-30, see below): lighting. The
   game lights its models by the sun but not the terrain. Its height map
   (Heights_GetTerrainHeight_ 0x45c24c: bytes at `[0x522eb0]`, rows of `[0x51f07c] + 1`,
@@ -627,6 +631,18 @@ arguments, semaphores/thread messages/ToAscii (the game uses none).
   `batch_z`; `flush` tests LEQUAL, writes for gmode 1 only, the others drawn nearer by `BIAS`
   (0.4%). Without depth (HUD, menus, sprites): the game's order. Setting `depth_buffer` (Effects page,
   `NSTRIKE_ZBUFFER`).
+- `launcher/` (new, 2026-12-13, after expendable_rust's; recomp_kit's needs its win32 crate):
+  a workspace of its own (egui 0.38, rfd), `nstrike-launcher.exe` beside nstrike.exe. The
+  game's `setup.rs`, `settings.rs`, `iso.rs`, `esa.rs` are compiled in by `#[path]` (same
+  `setup::root`, nstrike.toml read with `settings::parse` and written with `render`, saved
+  at every change). Tabs Game (CD image, install on a thread, folders), Display, Effects
+  (as F10's pages; the Gamepad page only in the game), Saves (nstrike.toml,
+  gamepad.toml, NUKEPC/data/nukepc.sav into `nstrike-backups`); Play installs if needed,
+  starts nstrike.exe and closes. Own file `nstrike-launcher.cfg` (the image). Look
+  (`theme.rs`) after the front end's main menu: black, double green frames joined by double
+  lines, a radar scope (drawn, sweeping), white bold menu items (Windows' Arial Bold if
+  there), the chosen one boxed in white, a red Play button as the menu's Help, values in
+  yellow. The release workflow builds and zips it too.
 - `src/main.rs`: `nstrike [NUKEPC.EXE]`; compiles (cached in `compiled.bin` beside the EXE)
   and runs it; imports without implementation stop with "import X is not implemented yet".
 - `cargo run --release --example dis -- game_files/NUKEPC/NUKEPC.EXE <addr|all>` disassembles.
